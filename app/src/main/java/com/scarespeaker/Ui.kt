@@ -117,6 +117,14 @@ object Ui {
         return r
     }
 
+    /** 화면 위 [← 뒤로] + 제목 */
+    fun backBar(c: Context, title: String): LinearLayout {
+        val r = row(c).apply { setPadding(0, 0, 0, dp(c, 10)) }
+        r.addView(smallButton(c, "← 뒤로") { (c as? android.app.Activity)?.finish() })
+        r.addView(title(c, "  $title", 22f))
+        return r
+    }
+
     fun spacer(c: Context, hDp: Int) = View(c).apply {
         layoutParams = LinearLayout.LayoutParams(1, dp(c, hDp))
     }

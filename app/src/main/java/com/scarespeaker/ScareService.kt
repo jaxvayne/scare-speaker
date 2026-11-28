@@ -38,6 +38,7 @@ class ScareService : Service() {
     private var handledThisRound = false
     @Volatile private var ignoreUntil = 0L
     private var lastTrigger = 0L
+    private var wakeAt = 0L
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var mutedStreams = false
@@ -97,7 +98,13 @@ class ScareService : Service() {
                 val cmd = intent.getStringExtra(EXTRA_CMD) ?: "COME"
                 val actor = Who.valueOf(intent.getStringExtra(EXTRA_ACTOR) ?: Who.NONE.name)
                 val target = Who.valueOf(intent.getStringExtra(EXTRA_TARGET) ?: Who.NONE.name)
-                worker.execute { runCommand(cmd, actor, target) }
+                val limit = intent.getLongExtra(EXTRA_LIMIT, 0L)
+                worker.execute {
+                    runCommand(cmd, actor, target)
+                    if (limit > 0) main.postDelayed({
+                        if (currentTitle.startsWith("테스트")) send(this, ACTION_STOP)
+                    }, limit)
+                }
             }
             else -> goForeground()
         }
@@ -308,7 +315,15 @@ class ScareService : Service() {
         if (final) AppLog.d("들림: ${texts.first()}")
         val now = System.currentTimeMillis()
         val testMode = Prefs.testMode
-        for (t in texts) {
+        // 대표 폰이 아니면 Wi-Fi 없는 곳(차 안 등)에서는 음성에 반응하지 않음
+        if (!Prefs.leaderPhone && !HomeNet.isOnWifi(this)) {
+            if (final && Scenario.match(texts.first(), testMode) != null) AppLog.d("대표 폰이 아니라 Wi-Fi 없는 곳에서는 음성 명령을 무시")
+            return
+        }
+        // "이놈아저씨"만 먼저 들리고 이어서 명령이 나뉘어 들리면 합쳐서 판단
+        val merged = if (now - wakeAt < 4000) texts.map { "이놈아저씨 $it" } else emptyList()
+        if (final && texts.any { Scenario.isWakeOnly(it) }) wakeAt = now
+        for (t in texts + merged) {
             val m = Scenario.match(t, testMode) ?: continue
             // 재생 중에는 스피커 소리를 다시 알아듣지 않도록 무시 (멈춤 명령은 예외)
             val stops = Scenario.byId(m.cmd)?.stops == true
@@ -316,6 +331,7 @@ class ScareService : Service() {
             if (now - lastTrigger < 2500) return
             handledThisRound = true
             lastTrigger = now
+            wakeAt = 0
             AppLog.d("인식: \"$t\" → ${m.cmd} ${m.actor}→${m.target}")
             vibrate(longArrayOf(0, 90))
             worker.execute { runCommand(m.cmd, m.actor, m.target) }
@@ -382,6 +398,7 @@ class ScareService : Service() {
             val offAt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA)
                 .format(java.util.Date(lastActivity + Prefs.autoOffMin * 60_000L))
             lines += "음성 인식 중" + (if (Prefs.testMode) " · 테스트 모드" else "") + " · $offAt 자동 꺼짐"
+            if (!Prefs.leaderPhone && !HomeNet.isOnWifi(this)) lines += "대표 폰이 아니라 Wi-Fi 없는 곳에서는 음성에 반응하지 않아요"
         }
         if (currentTitle.isNotEmpty()) lines += "▶ 재생 중: $currentTitle"
         if (lines.isEmpty()) lines += "대기 중"
@@ -472,6 +489,14 @@ class ScareService : Service() {
         @Volatile var preparing = false; private set
         const val EXTRA_CMD = "cmd"
         const val EXTRA_ACTOR = "actor"
+        const val EXTRA_LIMIT = "limit"
+
+        /** 지금 고른 출력으로 테스트 소리를 잠깐 재생 */
+        fun sendTest(ctx: Context, limitMs: Long) {
+            val i = Intent(ctx, ScareService::class.java).setAction(ACTION_PLAY)
+                .putExtra(EXTRA_CMD, Scenario.TEST).putExtra(EXTRA_LIMIT, limitMs)
+            ctx.startForegroundService(i)
+        }
         const val EXTRA_TARGET = "target"
         private const val NOTI_ID = 7
         private val RESTART_TOKEN = Any()

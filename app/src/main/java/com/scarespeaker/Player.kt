@@ -524,7 +524,10 @@ object Player {
         if (restore) {
             val am = App.instance.getSystemService(android.media.AudioManager::class.java)
             if (Prefs.restoreVolume) btSavedVol?.let { v ->
-                try { am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, v, 0) } catch (_: Exception) {}
+                try {
+                    am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, v, 0)
+                    AppLog.d("폰 미디어 음량 되돌림 → $v (지금 ${am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)})")
+                } catch (e: Exception) { AppLog.d("음량 되돌리기 실패: ${e.message}") }
             }
             btSavedVol = null
             ScareService.running?.remuteIfListening()

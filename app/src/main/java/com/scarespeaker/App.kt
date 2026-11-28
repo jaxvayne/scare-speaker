@@ -106,6 +106,19 @@ object Prefs {
         get() = sp.getString("name2", Rec.s("name2", "건우"))!!
         set(v) = sp.edit().putString("name2", v.trim()).apply()
 
+    /** 음성 인식이 이름을 다르게 적을 때 쓰는 말 (쉼표로) */
+    var name1Alias: String
+        get() = sp.getString("name1Alias", Rec.s("name1Alias", ""))!!
+        set(v) = sp.edit().putString("name1Alias", v.trim()).apply()
+    var name2Alias: String
+        get() = sp.getString("name2Alias", Rec.s("name2Alias", ""))!!
+        set(v) = sp.edit().putString("name2Alias", v.trim()).apply()
+
+    /** 대표 폰: Wi-Fi가 없을 때 이 폰만 음성에 반응 (각자 설정, 공유 안 함) */
+    var leaderPhone: Boolean
+        get() = sp.getBoolean("leaderPhone", false)
+        set(v) = sp.edit().putBoolean("leaderPhone", v).apply()
+
     var target: Target
         get() = Target.valueOf(sp.getString("target", Rec.s("target", Target.SPEAKER.name))!!)
         set(v) = sp.edit().putString("target", v.name).apply()
@@ -284,7 +297,7 @@ object Prefs {
         "dlnaName", "dlnaLocation", "tvCastHost", "tvCastPort", "dlnaVolume", "dlnaDelayMs",
         "restoreVolume", "effects", "dedupMode", "testSound", "muteBeep", "style", "ttsEngine", "ttsVoice",
         "autoListenOnOpen", "scheduleOn", "scheduleMinute", "scheduleDays", "autoPrepare",
-        "disabledCmds", "outputMode", "outputBt", "btVolume", "phoneVolume", "homeSsids", "homeFps",
+        "name1Alias", "name2Alias", "disabledCmds", "outputMode", "outputBt", "btVolume", "phoneVolume", "homeSsids", "homeFps",
     )
 
     fun exportJson(): org.json.JSONObject = org.json.JSONObject()
@@ -298,7 +311,7 @@ object Prefs {
         .put("testSound", testSound.name).put("muteBeep", muteBeep).put("style", style.name)
         .put("ttsEngine", ttsEngine).put("ttsVoice", ttsVoice).put("autoListenOnOpen", autoListenOnOpen)
         .put("scheduleOn", scheduleOn).put("scheduleMinute", scheduleMinute).put("scheduleDays", scheduleDays)
-        .put("autoPrepare", autoPrepare)
+        .put("autoPrepare", autoPrepare).put("name1Alias", name1Alias).put("name2Alias", name2Alias)
         .put("disabledCmds", disabledCmds.joinToString(",")).put("outputMode", output.name).put("btVolume", btVolume)
         .put("phoneVolume", phoneVolume).put("homeSsids", homeSsids.joinToString("\n"))
         .put("homeFps", homeFingerprints.joinToString("\n"))
@@ -347,6 +360,8 @@ object Prefs {
         if (has("scheduleMinute")) scheduleMinute = j.getInt("scheduleMinute")
         if (has("scheduleDays")) scheduleDays = j.getInt("scheduleDays")
         if (has("autoPrepare")) autoPrepare = j.getBoolean("autoPrepare")
+        if (has("name1Alias")) name1Alias = j.getString("name1Alias")
+        if (has("name2Alias")) name2Alias = j.getString("name2Alias")
         if (has("disabledCmds")) disabledCmds = j.getString("disabledCmds").split(',').filter { it.isNotBlank() }.toSet()
         if (has("outputMode")) runCatching { output = Output.valueOf(j.getString("outputMode")) }
         else if (has("outputBt") && j.getBoolean("outputBt")) output = Output.BT

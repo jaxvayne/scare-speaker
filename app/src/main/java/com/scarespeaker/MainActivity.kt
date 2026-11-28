@@ -178,14 +178,7 @@ class MainActivity : AppCompatActivity() {
         testPanel.addView(Ui.spacer(c, 8))
         testBtn = Ui.bigButton(c, "", Ui.GREEN, 60) { play(Scenario.TEST, Who.NONE, Who.NONE) }
         testPanel.addView(testBtn)
-        testPanel.addView(Ui.stepper(c, "스피커 음량", Ui::castVolumeText, Ui::castMinus, Ui::castPlus))
-        testPanel.addView(Ui.stepper(c, "스탠바이미 음량", { "${Prefs.dlnaVolume}" }, Ui::dlnaMinus, Ui::dlnaPlus))
-        testPanel.addView(Ui.stepper(c, "블루투스 음량", { "${Prefs.btVolume} / ${Player.btMaxVolume()}" },
-            { Prefs.btVolume = Prefs.btVolume - 1; Player.applyLiveBtVolume() },
-            { Prefs.btVolume = (Prefs.btVolume + 1).coerceAtMost(Player.btMaxVolume()); Player.applyLiveBtVolume() }))
-        testPanel.addView(Ui.stepper(c, "스탠바이미 지연", Ui::delayText,
-            { Prefs.dlnaDelayMs -= 10 }, { Prefs.dlnaDelayMs += 10 }))
-        testPanel.addView(Ui.text(c, "지연: 스탠바이미가 늦게 들리면 −, 빨리 들리면 + (다음 재생부터 적용)", 12f))
+        testPanel.addView(Ui.text(c, "음량·지연은 설정 → 🔊 출력 탭에서 조절해요", 12f))
         root.addView(Ui.spacer(c, 10))
         root.addView(testPanel)
         root.addView(Ui.spacer(c, 12))

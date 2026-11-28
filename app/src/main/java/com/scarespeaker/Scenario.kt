@@ -75,7 +75,7 @@ object Scenario {
 
     val commands: List<Command> get() = load().first
     val tabs: List<Category> get() = load().second
-    val version: Int get() = 6
+    val version: Int get() = 7
 
     fun byId(id: String): Command? = commands.firstOrNull { it.id == id }
     fun categoryLabel(id: String): String = when (id) {
@@ -135,7 +135,7 @@ object Scenario {
             .replace("{name}", name)
             .replace("{actor}", name)
             .replace("{target_obj}", obj(tw, tgt))
-            .replace("{target_dat}", tgt + "한테")
+            .replace("{target_dat}", if ((tw == Who.N1 || tw == Who.N2) && josa(tgt, "a", "b") == "a") "${tgt}이한테" else "${tgt}한테")
             .replace("{target}", tgt)
     }
 
@@ -178,22 +178,35 @@ object Scenario {
 
     data class Match(val cmd: String, val actor: Who, val target: Who)
 
+    private val ECHO = listOf("아저씨가잡아간", "아저씨또온다", "잡아가야겠다", "아저씨가잡아가")
+    private val WAKE = listOf("아저씨", "놈아씨", "노마저씨", "노마씨", "놈아저")
+
+    /** "이놈아저씨"만 들렸는지 (다음 말과 이어서 판단용) */
+    fun isWakeOnly(text: String): Boolean {
+        val t = norm(text)
+        return WAKE.any { t.contains(it) } && match(text, false) == null && ECHO.none { t.contains(it) }
+    }
+
     private fun norm(s: String): String = s.lowercase().filter { it in '가'..'힣' || it.isLetterOrDigit() }
 
     fun match(text: String, testMode: Boolean): Match? {
         val t = norm(text)
         if (t.isEmpty()) return null
+        // 안전장치: 이놈아저씨 대사(다른 폰 스피커 소리)를 명령으로 받지 않음
+        if (ECHO.any { t.contains(it) }) { AppLog.d("앱 대사로 보여 무시: $text"); return null }
         if (testMode && t.contains("마이크테스트")) return Match(TEST, Who.NONE, Who.NONE)
         // 음성 인식이 "이놈아 씨", "이노마 저씨"처럼 적는 경우도 받음
-        if (listOf("아저씨", "놈아씨", "노마저씨", "노마씨", "놈아저").none { t.contains(it) }) return null
+        if (WAKE.none { t.contains(it) }) return null
         // '밥+장난감' 처럼 '+'로 이은 조각은 모두 들어 있어야 함
         val c = commands.firstOrNull { cmd -> cmd.match.any { m -> m.split('+').all { t.contains(it) } } } ?: return null
         if (!Prefs.isEnabled(c.id)) { AppLog.d("꺼진 대사라 무시: ${c.id}"); return null }
 
-        val n1 = norm(Prefs.name1).takeIf { it.isNotEmpty() }
-        val n2 = norm(Prefs.name2).takeIf { it.isNotEmpty() }
-        val i1 = n1?.let { t.indexOf(it) } ?: -1
-        val i2 = n2?.let { t.indexOf(it) } ?: -1
+        // 이름 + 비슷하게 들리는 말 중 가장 먼저 나온 위치
+        fun firstIndex(name: String, alias: String): Int =
+            (listOf(name) + alias.split(',')).map { norm(it) }.filter { it.isNotEmpty() }
+                .map { t.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: -1
+        val i1 = firstIndex(Prefs.name1, Prefs.name1Alias)
+        val i2 = firstIndex(Prefs.name2, Prefs.name2Alias)
         return when (c.names) {
             "single" -> Match(c.id, when {
                 i1 >= 0 && i2 >= 0 -> Who.BOTH

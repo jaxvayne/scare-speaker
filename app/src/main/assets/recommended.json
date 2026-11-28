@@ -21,5 +21,7 @@
   "scheduleMinute": 1290,
   "scheduleDays": 127,
   "autoPrepare": true,
-  "outputMode": "WIFI"
+  "outputMode": "WIFI",
+  "name1Alias": "연어,연욱,여누",
+  "name2Alias": "거누"
 }

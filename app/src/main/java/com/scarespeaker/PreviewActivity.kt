@@ -19,6 +19,8 @@ class PreviewActivity : AppCompatActivity() {
     private lateinit var tabRow: LinearLayout
     private lateinit var whoRow: LinearLayout
     private var tab = "sleep"
+    private var section = "preview"
+    private var drawTopRef: (() -> Unit)? = null
     private var who = Who.N1
     private lateinit var list: LinearLayout
     private lateinit var voiceLabel: TextView
@@ -26,9 +28,26 @@ class PreviewActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val c = this
-        val root = Ui.column(c, 16)
-        root.addView(Ui.title(c, "목소리 · 미리듣기"))
+        var root = Ui.column(c, 16)
+        root.addView(Ui.backBar(c, "목소리 · 미리듣기"))
         root.addView(Ui.text(c, "여기서 듣는 소리는 이 폰에서만 나와요.", 13f))
+        val top = Ui.row(c).apply { setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 4)) }
+        root.addView(top)
+        val outerRoot = root
+        val voiceBox = Ui.column(c)
+        val previewBox = Ui.column(c)
+        outerRoot.addView(voiceBox); outerRoot.addView(previewBox)
+        fun drawTop() {
+            top.removeAllViews()
+            for ((id, label) in listOf("voice" to "🎤 목소리 고르기", "preview" to "🔊 대사 미리듣기")) {
+                top.addView(Ui.smallButton(c, label, if (id == section) Ui.RED else 0xFF3A3A46.toInt()) { section = id; drawTopRef?.invoke() },
+                    LinearLayout.LayoutParams(0, Ui.dp(c, 48), 1f).apply { rightMargin = Ui.dp(c, 6) })
+            }
+            voiceBox.visibility = if (section == "voice") android.view.View.VISIBLE else android.view.View.GONE
+            previewBox.visibility = if (section == "preview") android.view.View.VISIBLE else android.view.View.GONE
+        }
+        drawTopRef = { drawTop() }
+        root = voiceBox
 
         root.addView(Ui.section(c, "목소리 스타일"))
         root.addView(Ui.radio(c, Style.values().toList(), { it.label }, Prefs.style, horizontal = false) { Prefs.style = it })
@@ -46,6 +65,7 @@ class PreviewActivity : AppCompatActivity() {
         root.addView(Ui.bigButton(c, "🔊 샘플 듣기 (지금 고른 스타일)", Ui.GREEN, 56) { playSample() })
         root.addView(Ui.bigButton(c, "✅ 이 목소리로 모든 대사 다시 만들기", Ui.RED, 56) { regenerate() })
 
+        root = previewBox
         root.addView(Ui.section(c, "대사 미리듣기 (사용자: ${Prefs.role.label})"))
         tabRow = Ui.column(c)
         whoRow = Ui.row(c)
@@ -56,8 +76,9 @@ class PreviewActivity : AppCompatActivity() {
         list = Ui.column(c)
         root.addView(list)
         buildList()
+        drawTop()
 
-        setContentView(ScrollView(c).apply { setBackgroundColor(Ui.BG); addView(root) })
+        setContentView(ScrollView(c).apply { setBackgroundColor(Ui.BG); addView(outerRoot) })
     }
 
     override fun onDestroy() {

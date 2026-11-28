@@ -42,63 +42,82 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var dlnaLabel: TextView
     private val steppers = mutableListOf<LinearLayout>()
 
+    private lateinit var outTabs: LinearLayout
+    private val pages = LinkedHashMap<String, LinearLayout>()
+    private lateinit var pageTabs: LinearLayout
+    private var page = "basic"
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val c = this
-        val root = Ui.column(c, 16)
-        root.addView(Ui.title(c, "설정"))
+        val outer = Ui.column(c, 16)
+        outer.addView(Ui.backBar(c, "설정"))
+        pageTabs = Ui.column(c)
+        outer.addView(pageTabs)
+        val holder = Ui.column(c)
+        outer.addView(holder)
 
-        // 사용자
-        root.addView(Ui.section(c, "사용자"))
-        root.addView(Ui.radio(c, Role.values().toList(), { it.label }, Prefs.role, horizontal = false) { Prefs.role = it })
-        root.addView(Ui.text(c, "대사 속 호칭이 바뀌어요 (예: \"누가 엄마 말씀 안 듣니\")", 12f))
-
-        // 아이 이름
-        root.addView(Ui.section(c, "아이 이름"))
+        // ---------- 👤 기본 ----------
+        val basic = Ui.column(c)
+        basic.addView(Ui.section(c, "사용자"))
+        basic.addView(Ui.radio(c, Role.values().toList(), { it.label }, Prefs.role, horizontal = false) { Prefs.role = it })
+        basic.addView(Ui.text(c, "대사 속 호칭이 바뀌어요 (예: \"누가 엄마 말씀 안 듣니\")", 12f))
+        basic.addView(Ui.section(c, "아이 이름"))
         val n1 = edit(Prefs.name1, "이름 1")
+        val a1 = edit(Prefs.name1Alias, "비슷하게 들리는 말 (쉼표로, 예: 연어,연욱)")
         val n2 = edit(Prefs.name2, "이름 2")
-        root.addView(n1); root.addView(n2)
-        root.addView(Ui.smallButton(c, "이름 저장 (음성 다시 만들기)") {
-            Prefs.name1 = n1.text.toString()
-            Prefs.name2 = n2.text.toString()
+        val a2 = edit(Prefs.name2Alias, "비슷하게 들리는 말 (쉼표로)")
+        basic.addView(n1); basic.addView(a1); basic.addView(n2); basic.addView(a2)
+        basic.addView(Ui.text(c, "음성 인식이 이름을 다르게 적을 때(예: 연우→연어) 여기에 넣으면 이름으로 알아들어요.", 12f))
+        basic.addView(Ui.smallButton(c, "이름 저장 (음성 다시 만들기)") {
+            Prefs.name1 = n1.text.toString(); Prefs.name2 = n2.text.toString()
+            Prefs.name1Alias = a1.text.toString(); Prefs.name2Alias = a2.text.toString()
             Toast.makeText(c, "저장했어요. 메인 화면에서 음성을 다시 만들어요", Toast.LENGTH_SHORT).show()
             finish()
         })
+        pages["basic"] = basic
 
-        // 재생 기기
-        root.addView(Ui.section(c, "출력 방식 (하나만 사용)"))
-        phoneCard = Ui.card(c)
-        wifiCard = Ui.card(c)
-        btCard = Ui.card(c)
-        phoneCard.setOnClickListener { setOutput(Output.PHONE) }
-        wifiCard.setOnClickListener { setOutput(Output.WIFI) }
-        btCard.setOnClickListener { setOutput(Output.BT) }
+        // ---------- 🔊 출력 ----------
+        val out = Ui.column(c)
+        out.addView(Ui.text(c, "하나만 골라 써요. 탭을 누르면 그 방식으로 바뀌어요.", 12f).apply { setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 6)) })
+        outTabs = Ui.row(c)
+        out.addView(outTabs)
+        out.addView(Ui.spacer(c, 8))
+        phoneCard = Ui.card(c); btCard = Ui.card(c); wifiCard = Ui.card(c)
 
         // ① 폰 스피커
-        val pTitle = Ui.row(c)
-        pTitle.addView(android.widget.ImageView(c).apply { setImageResource(R.drawable.ic_phone) }, LinearLayout.LayoutParams(Ui.dp(c, 28), Ui.dp(c, 28)))
-        pTitle.addView(Ui.text(c, "  폰 스피커", 16f, Ui.TEXT))
-        phoneCard.addView(pTitle)
         phoneStatus = Ui.text(c, "", 13f)
         phoneCard.addView(phoneStatus)
         phoneCard.addView(Ui.stepper(c, "폰 음량", { "${Prefs.phoneVolume} / ${Player.btMaxVolume()}" },
-            { Prefs.phoneVolume = Prefs.phoneVolume - 1 }, { Prefs.phoneVolume = (Prefs.phoneVolume + 1).coerceAtMost(Player.btMaxVolume()) }))
-        root.addView(phoneCard)
-        root.addView(Ui.spacer(c, 10))
-        val wTitle = Ui.row(c)
-        wTitle.addView(android.widget.ImageView(c).apply { setImageResource(R.drawable.ic_wifi) }, LinearLayout.LayoutParams(Ui.dp(c, 28), Ui.dp(c, 28)))
-        wTitle.addView(Ui.text(c, "  Wi-Fi 기기", 16f, Ui.TEXT))
-        wifiCard.addView(wTitle)
+            { Prefs.phoneVolume = Prefs.phoneVolume - 1; Player.applyLiveBtVolume() },
+            { Prefs.phoneVolume = (Prefs.phoneVolume + 1).coerceAtMost(Player.btMaxVolume()); Player.applyLiveBtVolume() }))
+        phoneCard.addView(testButton())
+        out.addView(phoneCard)
+
+        // ② 블루투스
+        btStatus = Ui.text(c, "", 13f)
+        btCard.addView(btStatus)
+        val br = Ui.row(c).apply { setPadding(0, Ui.dp(c, 8), 0, 0) }
+        br.addView(Ui.smallButton(c, "연결하기") { pickBt() }, LinearLayout.LayoutParams(0, Ui.dp(c, 46), 1f).apply { rightMargin = Ui.dp(c, 6) })
+        br.addView(Ui.smallButton(c, "새 스피커 추가") { addBt() }, LinearLayout.LayoutParams(0, Ui.dp(c, 46), 1f))
+        btCard.addView(br)
+        btCard.addView(Ui.stepper(c, "블루투스 음량", { "${Prefs.btVolume} / ${Player.btMaxVolume()}" },
+            { Prefs.btVolume = Prefs.btVolume - 1; Player.applyLiveBtVolume() },
+            { Prefs.btVolume = (Prefs.btVolume + 1).coerceAtMost(Player.btMaxVolume()); Player.applyLiveBtVolume() }))
+        btCard.addView(Ui.text(c, "연결이 안 되어 있으면 폰 스피커로 새지 않게 재생하지 않아요.", 12f))
+        btCard.addView(testButton())
+        out.addView(btCard)
+
+        // ③ Wi-Fi 기기
         wifiStatus = Ui.text(c, "", 13f)
         wifiCard.addView(wifiStatus)
-        wifiCard.addView(Ui.text(c, "집 Wi-Fi에서만 재생해요 (회사·공공장소 Wi-Fi에서 실수로 나가지 않게)", 12f))
         homeLabel = Ui.text(c, "", 14f, Ui.TEXT)
         val homeRow = Ui.row(c).apply { setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 4)) }
         homeRow.addView(homeLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         homeRow.addView(Ui.smallButton(c, "집 Wi-Fi 선택") { pickHomeWifi() })
         wifiCard.addView(homeRow)
-        wifiCard.addView(Ui.radio(c, Target.values().toList(), { it.label }, Prefs.target) { Prefs.target = it; setOutput(Output.WIFI) })
-
+        wifiCard.addView(Ui.text(c, "집 Wi-Fi에서만 재생해요 (회사·공공장소 Wi-Fi에서 실수로 나가지 않게)", 12f))
+        wifiCard.addView(Ui.radio(c, Target.values().toList(), { it.label }, Prefs.target) { Prefs.target = it })
         castLabel = Ui.text(c, "", 14f, Ui.TEXT)
         dlnaLabel = Ui.text(c, "", 14f, Ui.TEXT)
         val castRow = Ui.row(c)
@@ -112,63 +131,33 @@ class SettingsActivity : AppCompatActivity() {
         wifiCard.addView(Ui.spacer(c, 6))
         wifiCard.addView(dlnaRow)
         updateDeviceLabels()
+        steppers += Ui.stepper(c, "LG 스피커 음량", Ui::castVolumeText, Ui::castMinus, Ui::castPlus)
+        steppers += Ui.stepper(c, "스탠바이미 음량", { "${Prefs.dlnaVolume}" }, Ui::dlnaMinus, Ui::dlnaPlus)
+        steppers += Ui.stepper(c, "스탠바이미 지연", Ui::delayText, { Prefs.dlnaDelayMs -= 10 }, { Prefs.dlnaDelayMs += 10 })
+        steppers.forEach { wifiCard.addView(it) }
+        wifiCard.addView(Ui.text(c, "지연: 둘 다 재생할 때 스탠바이미가 늦게 들리면 −, 빨리 들리면 +", 12f))
+        wifiCard.addView(Ui.smallButton(c, "기기의 지금 음량 가져오기") { readVolumes() })
+        wifiCard.addView(testButton())
+        out.addView(wifiCard)
 
-        // ② 블루투스
-        val bTitle = Ui.row(c)
-        bTitle.addView(android.widget.ImageView(c).apply { setImageResource(R.drawable.ic_bluetooth) }, LinearLayout.LayoutParams(Ui.dp(c, 28), Ui.dp(c, 28)))
-        bTitle.addView(Ui.text(c, "  블루투스 스피커", 16f, Ui.TEXT))
-        btCard.addView(bTitle)
-        btStatus = Ui.text(c, "", 13f)
-        btCard.addView(btStatus)
-        val br = Ui.row(c).apply { setPadding(0, Ui.dp(c, 8), 0, 0) }
-        br.addView(Ui.smallButton(c, "연결하기") { pickBt() }, LinearLayout.LayoutParams(0, Ui.dp(c, 46), 1f).apply { rightMargin = Ui.dp(c, 6) })
-        br.addView(Ui.smallButton(c, "새 스피커 추가") { addBt() }, LinearLayout.LayoutParams(0, Ui.dp(c, 46), 1f))
-        btCard.addView(br)
-        btCard.addView(Ui.stepper(c, "블루투스 음량", { "${Prefs.btVolume} / ${Player.btMaxVolume()}" },
-            { Prefs.btVolume = Prefs.btVolume - 1 }, { Prefs.btVolume = (Prefs.btVolume + 1).coerceAtMost(Player.btMaxVolume()) }))
-        btCard.addView(Ui.text(c, "연결이 안 되어 있으면 폰 스피커로 새지 않게 재생하지 않아요.", 12f))
-        root.addView(btCard)
-        root.addView(Ui.spacer(c, 10))
-        // ③ Wi-Fi 기기
-        root.addView(wifiCard)
-        drawOutput()
+        out.addView(Ui.spacer(c, 8))
+        out.addView(Ui.switch(c, "재생 끝나면 원래 음량으로 되돌리기", Prefs.restoreVolume) { Prefs.restoreVolume = it })
+        out.addView(Ui.text(c, "테스트 소리", 13f).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+        out.addView(Ui.radio(c, TestSound.values().toList(), { it.label }, Prefs.testSound) { Prefs.testSound = it })
+        pages["out"] = out
 
-        // 음량
-        root.addView(Ui.section(c, "재생 음량 (기기 최소 단위)"))
-        steppers += Ui.stepper(c, "LG 스피커", Ui::castVolumeText, Ui::castMinus, Ui::castPlus)
-        steppers += Ui.stepper(c, "스탠바이미", { "${Prefs.dlnaVolume}" }, Ui::dlnaMinus, Ui::dlnaPlus)
-        steppers.forEach { root.addView(it) }
-        root.addView(Ui.smallButton(c, "기기의 지금 음량 가져오기") { readVolumes() })
-        root.addView(Ui.switch(c, "재생 끝나면 원래 음량으로 되돌리기", Prefs.restoreVolume) { Prefs.restoreVolume = it })
-
-        // 둘 다 재생할 때
-        root.addView(Ui.section(c, "둘 다 재생할 때 맞추기"))
-        val delay = Ui.stepper(c, "스탠바이미 지연", Ui::delayText, { Prefs.dlnaDelayMs -= 10 }, { Prefs.dlnaDelayMs += 10 })
-        root.addView(delay)
-        root.addView(Ui.text(c, "스탠바이미가 늦게 들리면 −, 빨리 들리면 +", 12f))
-
-        // 소리
-        root.addView(Ui.section(c, "소리"))
-        root.addView(Ui.smallButton(c, "🔊 목소리 고르기 · 대사 미리듣기") {
-            startActivity(android.content.Intent(c, PreviewActivity::class.java))
-        })
-        root.addView(Ui.spacer(c, 6))
-        root.addView(Ui.switch(c, "효과음 (뚜벅뚜벅 발소리)", Prefs.effects) { Prefs.effects = it })
-        root.addView(Ui.text(c, "바꾸면 메인 화면에서 음성을 다시 만들어요", 12f))
-        root.addView(Ui.switch(c, "음성 인식 시작음 끄기 (폰 미디어 소리 음소거)", Prefs.muteBeep) { Prefs.muteBeep = it })
-        root.addView(Ui.text(c, "유튜브 등 다른 소리가 나오고 있으면 음소거하지 않아요.", 12f))
-        root.addView(Ui.switch(c, "기기 안 음성 인식 (유튜브 멈춤 줄이기)", Prefs.onDeviceStt) { Prefs.onDeviceStt = it })
-        root.addView(Ui.text(c, "다음에 음성 인식을 켤 때부터 적용돼요. 이 폰에서 지원하지 않으면 자동으로 기본 방식을 써요.", 12f))
-
-        // 음성 인식 켜기
-        root.addView(Ui.section(c, "음성 인식 켜기 · 빅스비 · 예약"))
-        root.addView(Ui.switch(c, "앱을 열면 음성 인식 자동 켜기", Prefs.autoListenOnOpen) { Prefs.autoListenOnOpen = it })
-        root.addView(Ui.text(c, "빅스비: \"하이 빅스비, 이놈아저씨 열어줘\" → 앱이 열리며 음성 인식이 켜져요. 빅스비 빠른 명령어에 \"이놈아저씨 켜줘\" = \"이놈아저씨 열어줘\"로 등록하면 더 짧게 부를 수 있어요.", 12f))
-        root.addView(Ui.text(c, "음성 인식은 ${Prefs.autoOffMin}분 동안 명령이 없으면 자동으로 꺼져요.", 12f))
-        root.addView(Ui.switch(c, "음성 인식 켤 때 기기 자동 준비", Prefs.autoPrepare) { Prefs.autoPrepare = it })
-        root.addView(Ui.text(c, "끄면 메인 화면의 '🔌 기기 준비' 버튼으로만 준비해요. (재생할 때는 항상 필요한 기기를 깨워요)", 12f))
-        root.addView(Ui.spacer(c, 8))
-        root.addView(Ui.switch(c, "예약 알림 켜기", Prefs.scheduleOn) { Prefs.scheduleOn = it; Schedule.apply(c) })
+        // ---------- 🎙 음성 인식 ----------
+        val voice = Ui.column(c)
+        voice.addView(Ui.section(c, "켜기 · 빅스비"))
+        voice.addView(Ui.switch(c, "앱을 열면 음성 인식 자동 켜기", Prefs.autoListenOnOpen) { Prefs.autoListenOnOpen = it })
+        voice.addView(Ui.text(c, "빅스비: \"하이 빅스비, 이놈아저씨 열어줘\" → 앱이 열리며 음성 인식이 켜져요. 빅스비 빠른 명령어에 \"이놈아저씨 켜줘\" = \"이놈아저씨 열어줘\"로 등록하면 더 짧게 부를 수 있어요.", 12f))
+        voice.addView(Ui.text(c, "음성 인식은 ${Prefs.autoOffMin}분 동안 명령이 없으면 자동으로 꺼져요.", 12f))
+        voice.addView(Ui.switch(c, "음성 인식 켤 때 기기 자동 준비", Prefs.autoPrepare) { Prefs.autoPrepare = it })
+        voice.addView(Ui.section(c, "👑 대표 폰"))
+        voice.addView(Ui.switch(c, "대표 폰 (Wi-Fi 없을 때 이 폰만 음성에 반응)", Prefs.leaderPhone) { Prefs.leaderPhone = it })
+        voice.addView(Ui.text(c, "차 안처럼 Wi-Fi가 없으면 폰끼리 신호를 못 주고받아 겹쳐 재생될 수 있어요. 가족 중 한 사람만 켜 주세요. 화면 버튼은 누구나 쓸 수 있어요.", 12f))
+        voice.addView(Ui.section(c, "예약"))
+        voice.addView(Ui.switch(c, "예약 알림 켜기", Prefs.scheduleOn) { Prefs.scheduleOn = it; Schedule.apply(c) })
         val timeBtn = Ui.smallButton(c, "") {}
         fun timeText() = "알림 시각: %02d:%02d".format(Prefs.scheduleMinute / 60, Prefs.scheduleMinute % 60)
         timeBtn.text = timeText()
@@ -177,7 +166,7 @@ class SettingsActivity : AppCompatActivity() {
                 Prefs.scheduleMinute = h * 60 + m; timeBtn.text = timeText(); Schedule.apply(c)
             }, Prefs.scheduleMinute / 60, Prefs.scheduleMinute % 60, false).show()
         }
-        root.addView(timeBtn)
+        voice.addView(timeBtn)
         val days = Ui.row(c).apply { setPadding(0, Ui.dp(c, 6), 0, 0) }
         val dayNames = listOf("월", "화", "수", "목", "금", "토", "일")
         fun drawDays() {
@@ -191,52 +180,90 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         drawDays()
-        root.addView(days)
-        root.addView(Ui.text(c, "정한 시각에 알림이 와요. 알림의 [켜기]를 누르면 음성 인식이 켜져요. (안드로이드 정책상 앱이 혼자서는 마이크를 켤 수 없어 한 번 탭이 필요해요)", 12f))
+        voice.addView(days)
+        voice.addView(Ui.text(c, "정한 시각에 알림이 와요. 알림의 [켜기]를 누르면 음성 인식이 켜져요.", 12f))
+        voice.addView(Ui.section(c, "인식 방식"))
+        voice.addView(Ui.switch(c, "음성 인식 시작음 끄기 (폰 미디어 소리 음소거)", Prefs.muteBeep) { Prefs.muteBeep = it })
+        voice.addView(Ui.text(c, "유튜브 등 다른 소리가 나오고 있으면 음소거하지 않아요.", 12f))
+        voice.addView(Ui.switch(c, "기기 안 음성 인식 (유튜브 멈춤 줄이기)", Prefs.onDeviceStt) { Prefs.onDeviceStt = it })
+        pages["voice"] = voice
 
-        // 여러 폰
-        root.addView(Ui.section(c, "여러 폰에서 겹쳐 재생 막기"))
-        root.addView(Ui.radio(c, DedupMode.values().toList(), { it.label }, Prefs.dedupMode, horizontal = false) { Prefs.dedupMode = it })
-        root.addView(Ui.text(c, "막는 시간은 재생 중인 소리 길이만큼이에요. '오지 마세요/안녕히 가세요'는 막지 않아요.", 12f))
-
-        // 테스트
-        root.addView(Ui.section(c, "테스트 소리"))
-        root.addView(Ui.radio(c, TestSound.values().toList(), { it.label }, Prefs.testSound) { Prefs.testSound = it })
-
-        // 설정 공유
-        root.addView(Ui.section(c, "설정 공유 (가족끼리 같은 설정 쓰기)"))
-        root.addView(Ui.smallButton(c, "📤 내 설정 공유하기") { shareSettings() })
-        root.addView(Ui.spacer(c, 6))
-        root.addView(Ui.smallButton(c, "📥 설정 코드 붙여넣기") { pasteSettings() })
-        root.addView(Ui.spacer(c, 6))
-        root.addView(Ui.smallButton(c, "⭐ 기본 설정으로 되돌리기") { resetRecommended() })
-        root.addView(Ui.text(c, "사용자(아빠/엄마/할머니)는 공유되지 않아요. 각자 고르세요.", 12f))
-
-        // 대사 켜기/끄기
-        root.addView(Ui.section(c, "대사 켜기/끄기"))
-        root.addView(Ui.text(c, "꺼진 대사는 버튼을 눌러도, 말해도 재생되지 않아요.", 12f))
+        // ---------- 💬 대사 ----------
+        val lines = Ui.column(c)
+        lines.addView(Ui.spacer(c, 8))
+        lines.addView(Ui.smallButton(c, "🔊 목소리 고르기 · 대사 미리듣기") {
+            startActivity(android.content.Intent(c, PreviewActivity::class.java))
+        })
+        lines.addView(Ui.switch(c, "효과음 (뚜벅뚜벅 발소리)", Prefs.effects) { Prefs.effects = it })
+        lines.addView(Ui.text(c, "바꾸면 메인 화면에서 음성을 다시 만들어요", 12f))
+        lines.addView(Ui.section(c, "대사 켜기/끄기"))
+        lines.addView(Ui.text(c, "꺼진 대사는 버튼을 눌러도, 말해도 재생되지 않아요.", 12f))
         for (cat in Scenario.tabs.map { it.id } + "end") {
-            root.addView(Ui.text(c, Scenario.categoryLabel(cat), 14f, Ui.TEXT).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
+            lines.addView(Ui.text(c, Scenario.categoryLabel(cat), 14f, Ui.TEXT).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
             for (cmd in Scenario.commands.filter { it.category == cat }) {
-                root.addView(Ui.switch(c, cmd.label.replace("[이름]", "○○").replace("[누가]가 [누구]", "○○가 ○○"), Prefs.isEnabled(cmd.id)) { on -> Prefs.setEnabled(cmd.id, on) }
+                lines.addView(Ui.switch(c, cmd.label.replace("[이름]", "○○").replace("[누가]가 [누구]", "○○가 ○○"), Prefs.isEnabled(cmd.id)) { on -> Prefs.setEnabled(cmd.id, on) }
                     .apply { textSize = 14f })
             }
         }
+        pages["lines"] = lines
 
-        // 기타
-        root.addView(Ui.section(c, "기타"))
-        root.addView(Ui.smallButton(c, "📝 업데이트 내역") { showChangelog() })
-        root.addView(Ui.spacer(c, 8))
-        root.addView(Ui.smallButton(c, "진단 기록 보기") { showLog() })
-        root.addView(Ui.spacer(c, 8))
-        root.addView(Ui.smallButton(c, "음성 다시 만들기") {
+        // ---------- ⚙ 기타 ----------
+        val etc = Ui.column(c)
+        etc.addView(Ui.section(c, "여러 폰에서 겹쳐 재생 막기"))
+        etc.addView(Ui.radio(c, DedupMode.values().toList(), { it.label }, Prefs.dedupMode, horizontal = false) { Prefs.dedupMode = it })
+        etc.addView(Ui.text(c, "막는 시간은 재생 중인 소리 길이만큼이에요. '오지 마세요/안녕히 가세요'는 막지 않아요.", 12f))
+        etc.addView(Ui.section(c, "설정 공유 (가족끼리 같은 설정 쓰기)"))
+        etc.addView(Ui.smallButton(c, "📤 내 설정 공유하기") { shareSettings() })
+        etc.addView(Ui.spacer(c, 6))
+        etc.addView(Ui.smallButton(c, "📥 설정 코드 붙여넣기") { pasteSettings() })
+        etc.addView(Ui.spacer(c, 6))
+        etc.addView(Ui.smallButton(c, "⭐ 기본 설정으로 되돌리기") { resetRecommended() })
+        etc.addView(Ui.text(c, "사용자(아빠/엄마/할머니)와 대표 폰은 공유되지 않아요. 각자 고르세요.", 12f))
+        etc.addView(Ui.section(c, "기타"))
+        etc.addView(Ui.smallButton(c, "📝 업데이트 내역") { showChangelog() })
+        etc.addView(Ui.spacer(c, 8))
+        etc.addView(Ui.smallButton(c, "진단 기록 보기") { showLog() })
+        etc.addView(Ui.spacer(c, 8))
+        etc.addView(Ui.smallButton(c, "음성 다시 만들기") {
             Prefs.clipsSignature = ""
             Toast.makeText(c, "메인 화면에서 음성을 다시 만들어요", Toast.LENGTH_SHORT).show()
             finish()
         })
-        root.addView(Ui.text(c, "\n버전 ${packageManager.getPackageInfo(packageName, 0).versionName}", 12f))
+        etc.addView(Ui.text(c, "\n버전 ${packageManager.getPackageInfo(packageName, 0).versionName}", 12f))
+        pages["etc"] = etc
 
-        setContentView(ScrollView(c).apply { setBackgroundColor(Ui.BG); addView(root) })
+        for (pg in pages.values) holder.addView(pg)
+        page = savedInstanceState?.getString("page") ?: page
+        drawPages()
+        drawOutput()
+        setContentView(ScrollView(c).apply { setBackgroundColor(Ui.BG); addView(outer) })
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("page", page)
+    }
+
+    private fun drawPages() {
+        val labels = linkedMapOf("basic" to "👤 기본", "out" to "🔊 출력", "voice" to "🎙 음성 인식", "lines" to "💬 대사", "etc" to "⚙ 기타")
+        pageTabs.removeAllViews()
+        for (chunk in labels.entries.toList().chunked(3)) {
+            val r = Ui.row(this)
+            for ((id, label) in chunk) {
+                r.addView(Ui.smallButton(this, label, if (id == page) Ui.RED else 0xFF3A3A46.toInt()) { page = id; drawPages() },
+                    LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f).apply {
+                        rightMargin = Ui.dp(this@SettingsActivity, 6); bottomMargin = Ui.dp(this@SettingsActivity, 6)
+                    })
+            }
+            repeat(3 - chunk.size) { r.addView(android.view.View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+            pageTabs.addView(r)
+        }
+        for ((id, v) in pages) v.visibility = if (id == page) android.view.View.VISIBLE else android.view.View.GONE
+    }
+
+    /** 지금 고른 출력으로 5초 테스트 */
+    private fun testButton() = Ui.bigButton(this, "▶ 5초 테스트", Ui.GREEN, 52) {
+        ScareService.sendTest(this, 5000)
     }
 
     private fun edit(value: String, hint: String) = EditText(this).apply {
@@ -245,8 +272,8 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun updateDeviceLabels() {
-        castLabel.text = "스피커: " + Prefs.castName.ifEmpty { "자동 (S95QR 찾기)" }
-        dlnaLabel.text = "스탠바이미: " + Prefs.dlnaName.ifEmpty { "자동 (LG TV 찾기)" }
+        castLabel.text = "스피커: " + Prefs.castName.ifEmpty { "선택 안 됨 (찾기로 선택)" }
+        dlnaLabel.text = "스탠바이미: " + Prefs.dlnaName.ifEmpty { "선택 안 됨 (찾기로 선택)" }
     }
 
     private fun refreshSteppers() = steppers.forEach { (it.tag as? Runnable)?.run() }
@@ -396,16 +423,21 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun drawOutput() {
         val o = Prefs.output
-        fun paint(card: LinearLayout, on: Boolean) {
-            card.background = Ui.rounded(if (on) 0xFF23324A.toInt() else Ui.CARD, 16, this)
-            card.alpha = if (on) 1f else 0.5f
+        outTabs.removeAllViews()
+        for ((mode, icon) in listOf(Output.PHONE to R.drawable.ic_phone, Output.BT to R.drawable.ic_bluetooth, Output.WIFI to R.drawable.ic_wifi)) {
+            val b = Ui.smallButton(this, " " + when (mode) { Output.PHONE -> "폰 스피커"; Output.BT -> "블루투스"; Output.WIFI -> "Wi-Fi 기기" },
+                if (mode == o) Ui.RED else 0xFF3A3A46.toInt()) { setOutput(mode) }
+            b.setCompoundDrawablesWithIntrinsicBounds(icon, 0, 0, 0)
+            b.textSize = 13f
+            outTabs.addView(b, LinearLayout.LayoutParams(0, Ui.dp(this, 50), 1f).apply { rightMargin = Ui.dp(this@SettingsActivity, 6) })
         }
-        paint(phoneCard, o == Output.PHONE); paint(btCard, o == Output.BT); paint(wifiCard, o == Output.WIFI)
-        fun tag(on: Boolean) = if (on) "✓ 사용 중" else "눌러서 사용"
-        phoneStatus.text = tag(o == Output.PHONE) + " · 이 폰에서 소리가 나요"
+        phoneCard.visibility = if (o == Output.PHONE) android.view.View.VISIBLE else android.view.View.GONE
+        btCard.visibility = if (o == Output.BT) android.view.View.VISIBLE else android.view.View.GONE
+        wifiCard.visibility = if (o == Output.WIFI) android.view.View.VISIBLE else android.view.View.GONE
+        phoneStatus.text = "✓ 사용 중 · 이 폰에서 소리가 나요"
         val n = Bt.connectedSpeaker(this)
-        btStatus.text = tag(o == Output.BT) + " · " + (if (n != null) "$n 연결됨" else "연결 안 됨")
-        wifiStatus.text = tag(o == Output.WIFI) + " · 같은 Wi-Fi의 LG 스피커/스탠바이미"
+        btStatus.text = "✓ 사용 중 · " + (if (n != null) "$n 연결됨" else "연결 안 됨")
+        wifiStatus.text = "✓ 사용 중 · 같은 Wi-Fi의 LG 스피커/스탠바이미"
         val homes = Prefs.homeSsids
         homeLabel.text = "집 Wi-Fi: " + (if (homes.isEmpty()) "선택 안 됨" else homes.joinToString(", "))
     }
