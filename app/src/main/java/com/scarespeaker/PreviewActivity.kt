@@ -66,7 +66,7 @@ class PreviewActivity : AppCompatActivity() {
         root.addView(Ui.bigButton(c, "✅ 이 목소리로 모든 대사 다시 만들기", Ui.RED, 56) { regenerate() })
 
         root = previewBox
-        root.addView(Ui.section(c, "대사 미리듣기 (사용자: ${Prefs.role.label})"))
+        root.addView(Ui.section(c, "대사 미리듣기 (사용자: ${Prefs.role.shown})"))
         tabRow = Ui.column(c)
         whoRow = Ui.row(c)
         root.addView(tabRow)

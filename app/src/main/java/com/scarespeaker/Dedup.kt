@@ -23,7 +23,7 @@ object Dedup {
 
     @Volatile private var lockUntil = 0L
     @Volatile private var lockKey = ""
-    @Volatile var remoteOrigCast: Double = -1.0; private set
+    @Volatile var remoteOrigCast: Int = -1; private set
     @Volatile var remoteOrigDlna: Int = -1; private set
     @Volatile private var remoteOrigUntil = 0L
 
@@ -62,9 +62,9 @@ object Dedup {
                     "PLAY" -> {
                         lockKey = j.optString("key")
                         lockUntil = now + j.optLong("dur")
-                        if (j.has("oc")) {
-                            remoteOrigCast = j.optDouble("oc", -1.0)
-                            remoteOrigDlna = j.optInt("od", -1)
+                        if (j.has("o1") || j.has("oc")) {
+                            remoteOrigCast = if (j.has("o1")) j.optInt("o1", -1) else j.optDouble("oc", -1.0).let { if (it < 0) -1 else Math.round(it * 100).toInt() }
+                            remoteOrigDlna = if (j.has("o2")) j.optInt("o2", -1) else j.optInt("od", -1)
                             remoteOrigUntil = now + j.optLong("dur") + 4000
                         }
                         AppLog.d("다른 폰 재생: ${lockKey} (${j.optLong("dur")}ms)")
@@ -95,7 +95,7 @@ object Dedup {
     fun remoteActive(): Boolean = System.currentTimeMillis() < lockUntil
 
     /** 다른 폰이 알려준 '원래 음량' (아직 유효하면) */
-    fun remoteOriginal(): Pair<Double, Int>? =
+    fun remoteOriginal(): Pair<Int, Int>? =
         if (System.currentTimeMillis() < remoteOrigUntil) remoteOrigCast to remoteOrigDlna else null
 
     /** 동시에 여러 폰이 반응했을 때 이 폰이 재생해도 되는지 (약 0.4초 걸림) */
@@ -111,9 +111,10 @@ object Dedup {
         return !lost
     }
 
-    fun announcePlay(key: String, durMs: Long, origCast: Double?, origDlna: Int?) {
+    /** o1/o2: 스피커 1/2의 원래 음량 % */
+    fun announcePlay(key: String, durMs: Long, o1: Int?, o2: Int?) {
         val j = JSONObject().put("t", "PLAY").put("key", key).put("dur", durMs)
-        if (origCast != null || origDlna != null) j.put("oc", origCast ?: -1.0).put("od", origDlna ?: -1)
+        if (o1 != null || o2 != null) j.put("o1", o1 ?: -1).put("o2", o2 ?: -1)
         send(j)
     }
 

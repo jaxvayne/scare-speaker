@@ -136,7 +136,10 @@ class ScareService : Service() {
             return
         }
         if (c != null && !Prefs.isEnabled(c.id)) {
-            toast("꺼진 대사예요 (켜기/끄기 버튼으로 켤 수 있어요)")
+            toast("꺼진 대사예요 (설정 → 💬 대사에서 켤 수 있어요)")
+            lastError = "'${c.display}'는 꺼진 대사예요. 설정 → 💬 대사에서 켤 수 있어요"
+            lastFix = Fix.LINES
+            notifyChanged()
             return
         }
         val stops = c?.stops == true
@@ -181,6 +184,7 @@ class ScareService : Service() {
             ignoreUntil = 0
             val why = Player.lastError.ifEmpty { "재생하지 못했어요. 설정 > 진단 기록을 확인해 주세요" }
             lastError = why
+            lastFix = Player.lastFix
             toast(why)
             notifyChanged()
             main.post { stopIfIdle() }
@@ -234,7 +238,8 @@ class ScareService : Service() {
 
     private fun startListening() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            toast("마이크 권한이 필요해요"); listening = false; notifyChanged(); return
+            toast("마이크 권한이 필요해요"); lastError = "마이크 권한이 꺼져 있어 음성 인식을 켤 수 없어요. 앱 권한에서 마이크를 허용해 주세요"; lastFix = Fix.APP_PERMS
+            listening = false; notifyChanged(); return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             toast("이 폰에서 음성 인식을 쓸 수 없어요"); listening = false; notifyChanged(); return
@@ -358,7 +363,8 @@ class ScareService : Service() {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> restart(150)
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> restart(800, recreate = true)
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                    toast("마이크 권한이 필요해요"); stopListening(); notifyChanged(); stopIfIdle()
+                    toast("마이크 권한이 필요해요"); lastError = "마이크 권한이 꺼져 있어 음성 인식을 켤 수 없어요. 앱 권한에서 마이크를 허용해 주세요"; lastFix = Fix.APP_PERMS
+                    stopListening(); notifyChanged(); stopIfIdle()
                 }
                 else -> {
                     if (usingOnDevice && (error == 12 || error == 13 || error == 14)) {
@@ -506,6 +512,7 @@ class ScareService : Service() {
         @Volatile var currentTitle = ""; private set
         /** 화면에 안내창으로 띄울 실패 이유 (한 번 보여주면 비움) */
         @Volatile var lastError = ""
+        @Volatile var lastFix = Fix.NONE
         /** 화면 갱신용 */
         var stateListener: (() -> Unit)? = null
 

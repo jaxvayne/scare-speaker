@@ -86,6 +86,15 @@ class CastClient private constructor(private val socket: SSLSocket) {
             .put("volume", JSONObject().put("level", level.coerceIn(0.0, 1.0))), timeoutSec)
     }
 
+    /** 지금 재생 위치(초). 싱크 자동 보정용 */
+    fun mediaTime(): Double? {
+        val tid = transportId ?: return null
+        val r = request(NS_MEDIA, tid, JSONObject().put("type", "GET_STATUS"), 2) ?: return null
+        val st = r.optJSONArray("status")?.optJSONObject(0) ?: return null
+        if (st.optString("playerState") != "PLAYING") return null
+        return st.optDouble("currentTime", -1.0).takeIf { it >= 0 }
+    }
+
     /** 준비(일시정지 상태로 LOAD)해 둔 소리를 재생 */
     fun play(): Boolean {
         val tid = transportId ?: return false

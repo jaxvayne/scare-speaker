@@ -129,18 +129,30 @@ object Ui {
         layoutParams = LinearLayout.LayoutParams(1, dp(c, hDp))
     }
 
-    // ----- 음량 표시 (최소 단위 기준) -----
-
-    /** 사운드바 화면에 뜨는 숫자와 같게 표시 (0~100) */
-    fun castVolumeText(): String = "${Math.round(Prefs.castVolume * 100)}"
-
-    private fun castMove(dir: Int) {
-        Prefs.castVolume = (Math.round(Prefs.castVolume * 100) + dir) / 100.0
-        Player.applyLiveVolume()
+    /** 탭 줄 (한 줄에 perRow개). 누르면 onPick 후 다시 그림 */
+    fun tabBar(c: Context, items: List<Pair<String, String>>, selected: () -> String, perRow: Int = 3, textSp: Float = 14f, onPick: (String) -> Unit): LinearLayout {
+        val box = column(c)
+        fun draw() {
+            box.removeAllViews()
+            for (chunk in items.chunked(perRow)) {
+                val r = row(c)
+                for ((id, label) in chunk) {
+                    r.addView(smallButton(c, label, if (id == selected()) RED else 0xFF3A3A46.toInt()) { onPick(id); draw() }.apply {
+                        textSize = textSp; setPadding(dp(c, 4), 0, dp(c, 4), 0)
+                    }, LinearLayout.LayoutParams(0, dp(c, 44), 1f).apply { rightMargin = dp(c, 5); bottomMargin = dp(c, 5) })
+                }
+                repeat(perRow - chunk.size) { r.addView(View(c), LinearLayout.LayoutParams(0, 1, 1f)) }
+                box.addView(r)
+            }
+        }
+        box.tag = Runnable { draw() }
+        draw()
+        return box
     }
-    fun castPlus() = castMove(1)
-    fun castMinus() = castMove(-1)
-    fun dlnaPlus() { Prefs.dlnaVolume = Prefs.dlnaVolume + 1; Player.applyLiveVolume() }
-    fun dlnaMinus() { Prefs.dlnaVolume = Prefs.dlnaVolume - 1; Player.applyLiveVolume() }
-    fun delayText() = "${Prefs.dlnaDelayMs} ms"
+
+    /** 입력 칸 */
+    fun edit(c: Context, value: String, hint: String) = android.widget.EditText(c).apply {
+        setText(value); this.hint = hint; inputType = android.text.InputType.TYPE_CLASS_TEXT
+        setTextColor(TEXT); setHintTextColor(0xFF8A8A96.toInt())
+    }
 }

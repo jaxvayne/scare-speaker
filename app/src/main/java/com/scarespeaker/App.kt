@@ -70,8 +70,14 @@ object AppLog {
 }
 
 /** label: 앱에 보이는 이름, call: 대사 속 호칭 */
-enum class Role(val label: String, val call: String) { DAD("아빠", "아빠"), MOM("엄마", "엄마"), GRANDMA("할머니", "할머니"), OTHER("다른 사람", "어른") }
-enum class Target(val label: String) { SPEAKER("LG 스피커"), STANBYME("스탠바이미"), BOTH("둘 다") }
+enum class Role(val label: String, private val fixedCall: String) {
+    DAD("아빠", "아빠"), MOM("엄마", "엄마"), GRANDMA("할머니", "할머니"), OTHER("다른 사람", "어른"), CUSTOM("직접 입력", "");
+    /** 대사 속 호칭 */
+    val call: String get() = if (this == CUSTOM) Prefs.customCall.ifBlank { "어른" } else fixedCall
+    /** 화면 표시용 */
+    val shown: String get() = if (this == CUSTOM) "직접 입력: $call" else label
+}
+enum class Target(val label: String) { SPEAKER("스피커 1"), STANBYME("스피커 2"), BOTH("둘 다") }
 /** 출력 방식: 폰 스피커 / 블루투스 스피커 / Wi-Fi 기기 (하나만 사용) */
 enum class Output(val label: String) { PHONE("폰 스피커"), BT("블루투스 스피커"), WIFI("Wi-Fi 기기") }
 enum class DedupMode(val label: String) { ANY("어떤 소리든 막기"), SAME("같은 소리만 막기") }
@@ -81,14 +87,132 @@ enum class TestSound(val label: String) { COUNT("숫자 세기"), MUSIC("잔잔�
  * 앱 설정. 기본값은 여기서 정하고, 테스트로 정한 값은 다음 업데이트에서 기본값으로 바꾼다.
  */
 object Prefs {
-    private lateinit var sp: SharedPreferences
+    lateinit var sp: SharedPreferences
+        private set
 
     fun init(c: Context) {
         sp = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
         if (!sp.contains("deviceId")) sp.edit().putString("deviceId", UUID.randomUUID().toString()).apply()
+        migrateSlots()
     }
 
     val deviceId: String get() = sp.getString("deviceId", "")!!
+
+    /** 1.0.21 이전 설정(LG 스피커/스탠바이미)을 스피커 1/2로 옮김 */
+    private fun migrateSlots() {
+        if (sp.getBoolean("slotsMigrated", false)) return
+        val e = sp.edit()
+        if (sp.contains("castName") || sp.contains("castHost")) {
+            e.putString("s1Kind", "cast")
+            sp.getString("castName", null)?.let { e.putString("s1Name", it) }
+            sp.getString("castHost", null)?.let { e.putString("s1Host", it) }
+            if (sp.contains("castPort")) e.putInt("s1Port", sp.getInt("castPort", 8009))
+        }
+        if (sp.contains("castVolume")) e.putInt("s1Vol", Math.round(sp.getFloat("castVolume", 0.13f) * 100))
+        if (sp.contains("dlnaName") || sp.contains("dlnaLocation")) {
+            e.putString("s2Kind", "dlna")
+            sp.getString("dlnaName", null)?.let { e.putString("s2Name", it) }
+            sp.getString("dlnaLocation", null)?.let { loc ->
+                e.putString("s2Loc", loc)
+                try { e.putString("s2Host", java.net.URL(loc).host) } catch (_: Exception) {}
+            }
+        }
+        if (sp.contains("dlnaVolume")) e.putInt("s2Vol", sp.getInt("dlnaVolume", 13))
+        sp.getString("tvCastHost", null)?.takeIf { it.isNotEmpty() }?.let { e.putString("s2CHost", it); e.putInt("s2CPort", sp.getInt("tvCastPort", 8009)) }
+        // 예전 수동 지연은 자동 보정의 시작값으로 (수동 값은 미세 조정용 0부터)
+        if (sp.contains("dlnaDelayMs")) { e.putInt("autoSyncMs", sp.getInt("dlnaDelayMs", 0)); e.putInt("s2Delay", 0) }
+        e.putBoolean("slotsMigrated", true).apply()
+    }
+
+    /** 스피커 1/2 (같은 Wi-Fi의 아무 기기: 구글 캐스트 또는 DLNA TV) */
+    class Slot(val n: Int) {
+        private fun k(x: String) = "s$n$x"
+        private val sp get() = Prefs.sp
+        /** cast | dlna | "" (선택 안 됨) */
+        var kind: String
+            get() = sp.getString(k("Kind"), Rec.s(k("Kind"), ""))!!
+            set(v) = sp.edit().putString(k("Kind"), v).apply()
+        var name: String
+            get() = sp.getString(k("Name"), Rec.s(k("Name"), ""))!!
+            set(v) = sp.edit().putString(k("Name"), v).apply()
+        /** 기기 IP */
+        var host: String
+            get() = sp.getString(k("Host"), "")!!
+            set(v) = sp.edit().putString(k("Host"), v).apply()
+        /** 캐스트 포트 */
+        var port: Int
+            get() = sp.getInt(k("Port"), 8009)
+            set(v) = sp.edit().putInt(k("Port"), v).apply()
+        /** DLNA 기기 설명 주소 */
+        var loc: String
+            get() = sp.getString(k("Loc"), "")!!
+            set(v) = sp.edit().putString(k("Loc"), v).apply()
+        /** 재생 음량 % (0~100) */
+        var vol: Int
+            get() = sp.getInt(k("Vol"), Rec.i(k("Vol"), 13))
+            set(v) = sp.edit().putInt(k("Vol"), v.coerceIn(0, 100)).apply()
+        /** TV 고유 주소 (원격 켜기용) */
+        var mac: String
+            get() = sp.getString(k("Mac"), "")!!
+            set(v) = sp.edit().putString(k("Mac"), v.trim().uppercase()).apply()
+        /** lg | samsung | "" */
+        var brand: String
+            get() = sp.getString(k("Brand"), "")!!
+            set(v) = sp.edit().putString(k("Brand"), v).apply()
+        /** LG TV 연결 승인 키 / 삼성 토큰 */
+        var tvKey: String
+            get() = sp.getString(k("TvKey"), "")!!
+            set(v) = sp.edit().putString(k("TvKey"), v).apply()
+        /** DLNA TV의 음량 조절용 캐스트 주소 (스탠바이미처럼 크롬캐스트 내장 TV) */
+        var cHost: String
+            get() = sp.getString(k("CHost"), "")!!
+            set(v) = sp.edit().putString(k("CHost"), v).apply()
+        var cPort: Int
+            get() = sp.getInt(k("CPort"), 8009)
+            set(v) = sp.edit().putInt(k("CPort"), v).apply()
+        val label: String get() = "스피커 $n"
+        val isTv: Boolean get() = kind == "dlna" || name.contains("TV", true) || name.contains("webOS", true)
+        val isSet: Boolean get() = kind.isNotEmpty() && (name.isNotEmpty() || host.isNotEmpty())
+    }
+    val slot1 = Slot(1)
+    val slot2 = Slot(2)
+    fun slot(n: Int) = if (n == 1) slot1 else slot2
+
+    /** 둘 다 재생할 때 스피커 2를 늦게(+)/일찍(-) 시작 (수동 미세 조정) */
+    var s2Delay: Int
+        get() = sp.getInt("s2Delay", Rec.i("s2Delay", 0))
+        set(v) = sp.edit().putInt("s2Delay", v.coerceIn(-3000, 3000)).apply()
+    /** 싱크 자동 보정 */
+    var autoSync: Boolean
+        get() = sp.getBoolean("autoSync", Rec.b("autoSync", true))
+        set(v) = sp.edit().putBoolean("autoSync", v).apply()
+    /** 자동 보정으로 배운 값 (ms) */
+    var autoSyncMs: Int
+        get() = sp.getInt("autoSyncMs", Rec.i("autoSyncMs", 0))
+        set(v) = sp.edit().putInt("autoSyncMs", v.coerceIn(-2500, 2500)).apply()
+    /** 블루투스 기기와 같은 기기인 스피커 번호 (0: 자동으로 이름 비교) */
+    var btLink: Int
+        get() = sp.getInt("btLink", 0)
+        set(v) = sp.edit().putInt("btLink", v).apply()
+    /** 블루투스 보정 % (같은 기기 음량 공유 때) */
+    var btOffset: Int
+        get() = sp.getInt("btOffset", 0)
+        set(v) = sp.edit().putInt("btOffset", v.coerceIn(-50, 50)).apply()
+    /** 직접 입력 호칭 */
+    var customCall: String
+        get() = sp.getString("customCall", "")!!
+        set(v) = sp.edit().putString("customCall", v.trim()).apply()
+    /** 실험 기능: 앱이 깨운 사운드바를 끝날 때 완전히 끄기 */
+    var expSoundbarOff: Boolean
+        get() = sp.getBoolean("expSoundbarOff", true)
+        set(v) = sp.edit().putBoolean("expSoundbarOff", v).apply()
+    /** 기기를 다시 찾은 횟수 (고정 IP 안내용) */
+    var rediscoverCount: Int
+        get() = sp.getInt("rediscoverCount", 0)
+        set(v) = sp.edit().putInt("rediscoverCount", v).apply()
+    var hideFixedIpTip: Boolean
+        get() = sp.getBoolean("hideFixedIpTip", false)
+        set(v) = sp.edit().putBoolean("hideFixedIpTip", v).apply()
 
     var roleChosen: Boolean
         get() = sp.getBoolean("roleChosen", false)
@@ -122,47 +246,6 @@ object Prefs {
     var target: Target
         get() = Target.valueOf(sp.getString("target", Rec.s("target", Target.SPEAKER.name))!!)
         set(v) = sp.edit().putString("target", v.name).apply()
-
-    // ----- 스피커(크롬캐스트) -----
-    var castName: String
-        get() = sp.getString("castName", Rec.s("castName", ""))!!
-        set(v) = sp.edit().putString("castName", v).apply()
-    var castHost: String
-        get() = sp.getString("castHost", Rec.s("castHost", ""))!!
-        set(v) = sp.edit().putString("castHost", v).apply()
-    var castPort: Int
-        get() = sp.getInt("castPort", Rec.i("castPort", 8009))
-        set(v) = sp.edit().putInt("castPort", v).apply()
-    /** 재생할 때 맞출 음량 (0.0~1.0) */
-    var castVolume: Double
-        get() = sp.getFloat("castVolume", Rec.f("castVolume", 0.12f)).toDouble()
-        set(v) = sp.edit().putFloat("castVolume", v.coerceIn(0.0, 1.0).toFloat()).apply()
-    /** 기기가 알려주는 최소 단위 */
-    var castStep: Double
-        get() = sp.getFloat("castStep", Rec.f("castStep", 0.02f)).toDouble()
-        set(v) = sp.edit().putFloat("castStep", v.toFloat()).apply()
-
-    // ----- 스탠바이미(DLNA) -----
-    var dlnaName: String
-        get() = sp.getString("dlnaName", Rec.s("dlnaName", ""))!!
-        set(v) = sp.edit().putString("dlnaName", v).apply()
-    var dlnaLocation: String
-        get() = sp.getString("dlnaLocation", Rec.s("dlnaLocation", ""))!!
-        set(v) = sp.edit().putString("dlnaLocation", v).apply()
-    var tvCastHost: String
-        get() = sp.getString("tvCastHost", Rec.s("tvCastHost", ""))!!
-        set(v) = sp.edit().putString("tvCastHost", v).apply()
-    var tvCastPort: Int
-        get() = sp.getInt("tvCastPort", Rec.i("tvCastPort", 8009))
-        set(v) = sp.edit().putInt("tvCastPort", v).apply()
-    /** 재생할 때 맞출 음량 (0~100, 1단위) */
-    var dlnaVolume: Int
-        get() = sp.getInt("dlnaVolume", Rec.i("dlnaVolume", 12))
-        set(v) = sp.edit().putInt("dlnaVolume", v.coerceIn(0, 100)).apply()
-    /** 스탠바이미를 늦게(+) / 일찍(-) 시작하는 시간(ms) */
-    var dlnaDelayMs: Int
-        get() = sp.getInt("dlnaDelayMs", Rec.i("dlnaDelayMs", 0))
-        set(v) = sp.edit().putInt("dlnaDelayMs", v.coerceIn(-3000, 3000)).apply()
 
     var restoreVolume: Boolean
         get() = sp.getBoolean("restoreVolume", Rec.b("restoreVolume", true))
@@ -203,10 +286,10 @@ object Prefs {
         set(v) = sp.edit().putString("outputMode", v.name).apply()
     val outputBt: Boolean get() = output == Output.BT
 
-    /** 폰 스피커 재생 음량 (폰 미디어 음량 단계) */
+    /** 폰 스피커 재생 음량 % (0~100) */
     var phoneVolume: Int
-        get() = sp.getInt("phoneVolume", Rec.i("phoneVolume", 6))
-        set(v) = sp.edit().putInt("phoneVolume", v.coerceAtLeast(0)).apply()
+        get() = sp.getInt("phonePct", Rec.i("phonePct", if (sp.contains("phoneVolume")) sp.getInt("phoneVolume", 6) * 100 / 15 else 40))
+        set(v) = sp.edit().putInt("phonePct", v.coerceIn(0, 100)).apply()
 
     /** 집 Wi-Fi 이름들 (이 Wi-Fi에서만 Wi-Fi 기기로 재생) */
     var homeSsids: Set<String>
@@ -216,10 +299,10 @@ object Prefs {
     var homeFingerprints: Set<String>
         get() = sp.getString("homeFps", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
         set(v) = sp.edit().putString("homeFps", v.toList().takeLast(6).joinToString("\n")).apply()
-    /** 블루투스 재생 음량 (폰 미디어 음량 단계) */
+    /** 블루투스 재생 음량 % (0~100) */
     var btVolume: Int
-        get() = sp.getInt("btVolume", Rec.i("btVolume", 5))
-        set(v) = sp.edit().putInt("btVolume", v.coerceAtLeast(0)).apply()
+        get() = sp.getInt("btPct", Rec.i("btPct", if (sp.contains("btVolume")) sp.getInt("btVolume", 3) * 100 / 15 else 20))
+        set(v) = sp.edit().putInt("btPct", v.coerceIn(0, 100)).apply()
     var btName: String
         get() = sp.getString("btName", "")!!
         set(v) = sp.edit().putString("btName", v).apply()
@@ -287,34 +370,31 @@ object Prefs {
         get() = sp.getLong("lastUpdateCheck", 0)
         set(v) = sp.edit().putLong("lastUpdateCheck", v).apply()
 
-    fun currentSignature(): String = "v${Scenario.version}|$name1|$name2|$effects|${style.name}|$ttsEngine|$ttsVoice"
+    fun currentSignature(): String = "v${Scenario.version}|$customCall|$name1|$name2|$effects|${style.name}|$ttsEngine|$ttsVoice"
 
     // ---------------- 설정 공유 ----------------
 
-    /** 가족끼리 공유하는 설정 (사용자 호칭은 제외) */
-    val SHARED_KEYS = listOf(
-        "name1", "name2", "target", "castName", "castHost", "castPort", "castVolume", "castStep",
-        "dlnaName", "dlnaLocation", "tvCastHost", "tvCastPort", "dlnaVolume", "dlnaDelayMs",
-        "restoreVolume", "effects", "dedupMode", "testSound", "muteBeep", "style", "ttsEngine", "ttsVoice",
-        "autoListenOnOpen", "scheduleOn", "scheduleMinute", "scheduleDays", "autoPrepare",
-        "name1Alias", "name2Alias", "disabledCmds", "outputMode", "outputBt", "btVolume", "phoneVolume", "homeSsids", "homeFps",
-    )
+    /** 가족끼리 공유하는 설정 (사용자·대표 폰은 제외) */
+    val SHARED_KEYS: List<String> = listOf(
+        "name1", "name2", "name1Alias", "name2Alias", "target",
+        "s2Delay", "autoSync", "autoSyncMs", "restoreVolume", "effects", "dedupMode", "testSound", "muteBeep",
+        "style", "ttsEngine", "ttsVoice", "autoListenOnOpen", "scheduleOn", "scheduleMinute", "scheduleDays",
+        "autoPrepare", "disabledCmds", "outputMode", "btPct", "phonePct", "homeSsids", "homeFps",
+        "btLink", "btOffset", "expSoundbarOff", "onDeviceStt",
+    ) + listOf(1, 2).flatMap { n -> listOf("Kind", "Name", "Host", "Port", "Loc", "Vol", "Mac", "Brand", "TvKey").map { "s$n$it" } }
 
-    fun exportJson(): org.json.JSONObject = org.json.JSONObject()
-        .put("name1", name1).put("name2", name2).put("target", target.name)
-        .put("castName", castName).put("castHost", castHost).put("castPort", castPort)
-        .put("castVolume", castVolume).put("castStep", castStep)
-        .put("dlnaName", dlnaName).put("dlnaLocation", dlnaLocation)
-        .put("tvCastHost", tvCastHost).put("tvCastPort", tvCastPort)
-        .put("dlnaVolume", dlnaVolume).put("dlnaDelayMs", dlnaDelayMs)
-        .put("restoreVolume", restoreVolume).put("effects", effects).put("dedupMode", dedupMode.name)
-        .put("testSound", testSound.name).put("muteBeep", muteBeep).put("style", style.name)
-        .put("ttsEngine", ttsEngine).put("ttsVoice", ttsVoice).put("autoListenOnOpen", autoListenOnOpen)
-        .put("scheduleOn", scheduleOn).put("scheduleMinute", scheduleMinute).put("scheduleDays", scheduleDays)
-        .put("autoPrepare", autoPrepare).put("name1Alias", name1Alias).put("name2Alias", name2Alias)
-        .put("disabledCmds", disabledCmds.joinToString(",")).put("outputMode", output.name).put("btVolume", btVolume)
-        .put("phoneVolume", phoneVolume).put("homeSsids", homeSsids.joinToString("\n"))
-        .put("homeFps", homeFingerprints.joinToString("\n"))
+    private val LEGACY_KEYS = listOf("castName", "castHost", "castPort", "dlnaName", "dlnaLocation", "dlnaVolume", "dlnaDelayMs", "tvCastHost", "tvCastPort")
+
+    fun exportJson(): org.json.JSONObject {
+        val j = org.json.JSONObject()
+        val all = sp.all
+        for (k in SHARED_KEYS) all[k]?.let { j.put(k, it) }
+        // 아직 바꾸지 않은 값은 지금 쓰는 값으로
+        j.put("name1", name1).put("name2", name2).put("target", target.name).put("outputMode", output.name)
+            .put("style", style.name).put("ttsVoice", ttsVoice)
+        for (n in 1..2) { val sl = slot(n); j.put("s${n}Kind", sl.kind).put("s${n}Name", sl.name).put("s${n}Vol", sl.vol) }
+        return j
+    }
 
     private const val CODE_PREFIX = "이놈아저씨설정:"
 
@@ -332,43 +412,28 @@ object Prefs {
     }
 
     fun applyJson(j: org.json.JSONObject) {
-        fun has(k: String) = j.has(k)
-        if (has("name1")) name1 = j.getString("name1")
-        if (has("name2")) name2 = j.getString("name2")
-        if (has("target")) runCatching { target = Target.valueOf(j.getString("target")) }
-        if (has("castName")) castName = j.getString("castName")
-        if (has("castHost")) castHost = j.getString("castHost")
-        if (has("castPort")) castPort = j.getInt("castPort")
-        if (has("castVolume")) castVolume = j.getDouble("castVolume")
-        if (has("castStep")) castStep = j.getDouble("castStep")
-        if (has("dlnaName")) dlnaName = j.getString("dlnaName")
-        if (has("dlnaLocation")) dlnaLocation = j.getString("dlnaLocation")
-        if (has("tvCastHost")) tvCastHost = j.getString("tvCastHost")
-        if (has("tvCastPort")) tvCastPort = j.getInt("tvCastPort")
-        if (has("dlnaVolume")) dlnaVolume = j.getInt("dlnaVolume")
-        if (has("dlnaDelayMs")) dlnaDelayMs = j.getInt("dlnaDelayMs")
-        if (has("restoreVolume")) restoreVolume = j.getBoolean("restoreVolume")
-        if (has("effects")) effects = j.getBoolean("effects")
-        if (has("dedupMode")) runCatching { dedupMode = DedupMode.valueOf(j.getString("dedupMode")) }
-        if (has("testSound")) runCatching { testSound = TestSound.valueOf(j.getString("testSound")) }
-        if (has("muteBeep")) muteBeep = j.getBoolean("muteBeep")
-        if (has("style")) runCatching { style = Style.valueOf(j.getString("style")) }
-        if (has("ttsEngine")) ttsEngine = j.getString("ttsEngine")
-        if (has("ttsVoice")) ttsVoice = j.getString("ttsVoice")
-        if (has("autoListenOnOpen")) autoListenOnOpen = j.getBoolean("autoListenOnOpen")
-        if (has("scheduleOn")) scheduleOn = j.getBoolean("scheduleOn")
-        if (has("scheduleMinute")) scheduleMinute = j.getInt("scheduleMinute")
-        if (has("scheduleDays")) scheduleDays = j.getInt("scheduleDays")
-        if (has("autoPrepare")) autoPrepare = j.getBoolean("autoPrepare")
-        if (has("name1Alias")) name1Alias = j.getString("name1Alias")
-        if (has("name2Alias")) name2Alias = j.getString("name2Alias")
-        if (has("disabledCmds")) disabledCmds = j.getString("disabledCmds").split(',').filter { it.isNotBlank() }.toSet()
-        if (has("outputMode")) runCatching { output = Output.valueOf(j.getString("outputMode")) }
-        else if (has("outputBt") && j.getBoolean("outputBt")) output = Output.BT
-        if (has("phoneVolume")) phoneVolume = j.getInt("phoneVolume")
-        if (has("homeSsids")) homeSsids = j.getString("homeSsids").split('\n').filter { it.isNotBlank() }.toSet()
-        if (has("homeFps")) homeFingerprints = j.getString("homeFps").split('\n').filter { it.isNotBlank() }.toSet()
-        if (has("btVolume")) btVolume = j.getInt("btVolume")
+        val e = sp.edit()
+        fun put(k: String, v: Any?) {
+            when (v) {
+                is Boolean -> e.putBoolean(k, v)
+                is Int -> e.putInt(k, v)
+                is Long -> e.putInt(k, v.toInt())
+                is Double -> if (k == "castVolume") e.putFloat(k, v.toFloat()) else e.putInt(k, Math.round(v).toInt())
+                is String -> e.putString(k, v)
+            }
+        }
+        for (k in SHARED_KEYS) if (j.has(k)) put(k, j.get(k))
+        // 예전 버전 코드 (LG 스피커/스탠바이미)
+        val legacy = !j.has("s1Kind") && !j.has("s2Kind") && LEGACY_KEYS.any { j.has(it) }
+        if (legacy) {
+            for (k in LEGACY_KEYS + "castVolume") if (j.has(k)) put(k, j.get(k))
+            if (j.has("outputBt") && j.optBoolean("outputBt")) e.putString("outputMode", "BT")
+            if (j.has("btVolume")) e.putInt("btPct", j.optInt("btVolume") * 100 / 15)
+            if (j.has("phoneVolume")) e.putInt("phonePct", j.optInt("phoneVolume") * 100 / 15)
+            e.putBoolean("slotsMigrated", false)
+        }
+        e.apply()
+        if (legacy) migrateSlots()
     }
 
     /** 추천 설정으로 맞추기: 공유 설정을 지워서 앱에 들어 있는 추천값을 쓰게 함 */

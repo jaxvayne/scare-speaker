@@ -20,6 +20,7 @@ import androidx.appcompat.widget.SwitchCompat
 class MainActivity : AppCompatActivity() {
 
     private lateinit var status: TextView
+    private lateinit var leaderHint: TextView
     private lateinit var listenSwitch: SwitchCompat
     private lateinit var testSwitch: SwitchCompat
     private lateinit var prepareSwitch: SwitchCompat
@@ -44,6 +45,13 @@ class MainActivity : AppCompatActivity() {
         if (r[Manifest.permission.RECORD_AUDIO] == true && pendingListen) {
             ScareService.send(this, ScareService.ACTION_LISTEN_ON)
         }
+        val denied = mutableListOf<String>()
+        if (r[Manifest.permission.RECORD_AUDIO] == false) denied += "마이크 (음성 인식)"
+        if (Build.VERSION.SDK_INT >= 33 && r[Manifest.permission.POST_NOTIFICATIONS] == false) denied += "알림 (듣는 중 표시, 정지 버튼)"
+        if (denied.isNotEmpty() && !isFinishing) AlertDialog.Builder(this).setTitle("권한이 필요해요")
+            .setMessage("${denied.joinToString(", ")} 권한이 꺼져 있어요. 앱 권한에서 허용해 주세요.")
+            .setPositiveButton(Fix.APP_PERMS.button) { _, _ -> Fix.APP_PERMS.open(this) }
+            .setNegativeButton("닫기", null).show()
         pendingListen = false
         refresh()
     }
@@ -126,6 +134,12 @@ class MainActivity : AppCompatActivity() {
 
         status = Ui.text(c, "", 14f).apply { setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 6)) }
         root.addView(status)
+        leaderHint = Ui.text(c, "", 13f).apply {
+            setTextColor(0xFFFFB74D.toInt()); visibility = View.GONE
+            setPadding(0, 0, 0, Ui.dp(c, 6))
+            setOnClickListener { Fix.VOICE.open(this@MainActivity) }
+        }
+        root.addView(leaderHint)
 
         val modes = Ui.card(c)
         listenSwitch = Ui.switch(c, "음성 인식 모드", false) { on ->
@@ -178,7 +192,7 @@ class MainActivity : AppCompatActivity() {
         testPanel.addView(Ui.spacer(c, 8))
         testBtn = Ui.bigButton(c, "", Ui.GREEN, 60) { play(Scenario.TEST, Who.NONE, Who.NONE) }
         testPanel.addView(testBtn)
-        testPanel.addView(Ui.text(c, "음량·지연은 설정 → 🔊 출력 탭에서 조절해요", 12f))
+        testPanel.addView(Ui.text(c, "음량·싱크는 설정 → 🔊 재생 기기에서 조절해요", 12f))
         root.addView(Ui.spacer(c, 10))
         root.addView(testPanel)
         root.addView(Ui.spacer(c, 12))
@@ -292,25 +306,31 @@ class MainActivity : AppCompatActivity() {
             Output.BT -> "블루투스 스피커"
             Output.WIFI -> "Wi-Fi · ${Prefs.target.label}"
         }
-        val lines = mutableListOf("사용자: ${Prefs.role.label}  ·  출력: $out")
+        val lines = mutableListOf("사용자: ${Prefs.role.shown}  ·  출력: $out")
         if (ScareService.listening) lines += "● 듣는 중" + (if (Prefs.testMode) " (테스트 모드)" else "") + " · ${Prefs.autoOffMin}분 동안 명령 없으면 꺼짐"
         if (ScareService.currentTitle.isNotEmpty()) { lines += "▶ ${ScareService.currentTitle}"; requested = "" }
         else if (requested.isNotEmpty()) lines += "⏳ $requested 재생 준비 중…"
         if (generating) lines += "음성 준비 중…"
         status.text = lines.joinToString("\n")
+        val notLeader = ScareService.listening && !Prefs.leaderPhone && !HomeNet.isOnWifi(this)
+        leaderHint.visibility = if (notLeader) View.VISIBLE else View.GONE
+        if (notLeader) leaderHint.text = "⚠ 대표 폰이 아니라 Wi-Fi 없는 곳에서는 음성에 반응하지 않아요  › 음성 인식 설정"
         if (ScareService.lastError.isNotEmpty()) {
             val msg = ScareService.lastError
-            ScareService.lastError = ""
+            val fix = ScareService.lastFix
+            ScareService.lastError = ""; ScareService.lastFix = Fix.NONE
             requested = ""
-            if (!isFinishing) AlertDialog.Builder(this).setTitle("재생하지 않았어요").setMessage(msg)
-                .setPositiveButton("확인", null)
-                .apply { if (msg.contains("블루투스")) setNeutralButton("블루투스 설정") { _, _ -> startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) } }
+            if (!isFinishing) AlertDialog.Builder(this).setTitle(if (fix == Fix.APP_PERMS || fix == Fix.LINES) "알려드려요" else "재생하지 않았어요").setMessage(msg)
+                .apply {
+                    if (fix != Fix.NONE) { setPositiveButton(fix.button) { _, _ -> fix.open(this@MainActivity) }; setNegativeButton("닫기", null) }
+                    else setPositiveButton("확인", null)
+                }
                 .show()
         }
         deviceText.text = when {
             ScareService.preparing -> "기기 확인 중…"
             Player.deviceStatus.isNotEmpty() -> Player.deviceStatus
-            else -> "🔍 상태 확인을 누르면 스피커와 스탠바이미 상태를 보여줘요"
+            else -> "🔍 상태 확인을 누르면 스피커 1·2 상태를 보여줘요"
         }
 
     }
@@ -348,43 +368,60 @@ class MainActivity : AppCompatActivity() {
             k.addView(Ui.text(c, "→ $line", 14f, 0xFFDDDDE6.toInt()))
         }
 
-        val intro = card("이렇게 말해요", Ui.TEXT)
-        intro.addView(Ui.text(c, "\"이놈아저씨\" + 아래 파란 글씨처럼 말하면 거실 스피커/TV에서 대사가 나와요.", 14f, 0xFFDDDDE6.toInt()))
-        intro.addView(Ui.text(c, "• [이름]: ${Prefs.name1} / ${Prefs.name2} / ${Scenario.whoLabel(Who.BOTH)}\n• [호칭]: 지금 사용자 → \"${role.call}\"\n• 이름을 못 알아들으면 이름 없이 나와요.", 13f).apply {
-            setPadding(0, Ui.dp(c, 6), 0, 0)
-        })
-
-        val cats = Scenario.tabs.map { it.id } + "end"
-        for (cat in cats) {
-            val k = card(Scenario.categoryLabel(cat))
-            for (cmd in Scenario.commands.filter { it.category == cat }) {
-                val (a, t) = when (cmd.names) {
-                    "single" -> Who.N1 to Who.NONE
-                    "pair" -> Who.N1 to Who.N2
-                    else -> Who.NONE to Who.NONE
+        fun draw(tab: String) {
+            box.removeAllViews()
+            when (tab) {
+                "how" -> {
+                    val intro = card("이렇게 말해요", Ui.TEXT)
+                    intro.addView(Ui.text(c, "\"이놈아저씨\" + 파란 글씨처럼 말하면 고른 기기에서 대사가 나와요. 위 탭에서 상황별 말을 볼 수 있어요.", 14f, 0xFFDDDDE6.toInt()))
+                    intro.addView(Ui.text(c, "• [이름]: ${Prefs.name1} / ${Prefs.name2} / ${Scenario.whoLabel(Who.BOTH)}\n• [호칭]: 지금 사용자 → \"${role.call}\"\n• 이름을 못 알아들으면 이름 없이 나와요.", 13f).apply {
+                        setPadding(0, Ui.dp(c, 6), 0, 0)
+                    })
+                    val tips = card("📌 알아두기", Ui.TEXT)
+                    tips.addView(Ui.text(c, listOf(
+                        "문장에 \"아저씨\"와 키워드만 들어가면 돼요. 띄어쓰기·앞뒤 말은 상관없어요.",
+                        "소리가 나오는 동안엔 새 명령을 무시해요. (마무리 명령은 언제든)",
+                        "음성 인식은 ${Prefs.autoOffMin}분 동안 명령이 없으면 자동으로 꺼져요.",
+                        "여러 폰에서 동시에 말해도 한 번만 재생돼요.",
+                        "앱을 열면 음성 인식이 켜져요. 빅스비로 \"이놈아저씨 열어줘\"도 돼요.",
+                        "출력은 폰 스피커 / 블루투스 / Wi-Fi 기기 중 하나예요 (설정 → 🔊 재생 기기).",
+                        "Wi-Fi 기기 모드는 설정에서 고른 집 Wi-Fi에서만 재생해요.",
+                        "이름을 잘 못 알아들으면 설정 → 👨‍👩‍👧 이름·호칭에서 비슷하게 들리는 말을 넣어 주세요.",
+                    ).joinToString("\n") { "• $it" }, 13f, 0xFFDDDDE6.toInt()).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
                 }
-                item(k, cmd.keyword, Scenario.displayText(cmd, role, a, t))
+                "test" -> {
+                    val t = card("🧪 테스트")
+                    item(t, "마이크 테스트 (테스트 모드에서만)", "숫자 세기 또는 잔잔한 음악")
+                }
+                else -> {
+                    val k = card(Scenario.categoryLabel(tab))
+                    for (cmd in Scenario.commands.filter { it.category == tab }) {
+                        val (a, t) = when (cmd.names) {
+                            "single" -> Who.N1 to Who.NONE
+                            "pair" -> Who.N1 to Who.N2
+                            else -> Who.NONE to Who.NONE
+                        }
+                        item(k, cmd.keyword, Scenario.displayText(cmd, role, a, t))
+                    }
+                    if (tab == "bully") k.addView(Ui.text(c, "먼저 말한 이름이 [누가], 뒤 이름이 [누구]. [누구]를 못 알아들으면 \"친구\", \"다른 사람\"이라고 하면 \"다른 사람\"으로 나와요.", 12f).apply {
+                        setPadding(0, Ui.dp(c, 8), 0, 0)
+                    })
+                }
             }
-            if (cat == "bully") k.addView(Ui.text(c, "먼저 말한 이름이 [누가], 뒤 이름이 [누구]. [누구]를 못 알아들으면 \"친구\", \"다른 사람\"이라고 하면 \"다른 사람\"으로 나와요.", 12f).apply {
-                setPadding(0, Ui.dp(c, 8), 0, 0)
-            })
         }
-        val t = card("🧪 테스트")
-        item(t, "마이크 테스트 (테스트 모드에서만)", "숫자 세기 또는 잔잔한 음악")
 
-        val tips = card("📌 알아두기", Ui.TEXT)
-        tips.addView(Ui.text(c, listOf(
-            "문장에 \"아저씨\"와 키워드만 들어가면 돼요. 띄어쓰기·앞뒤 말은 상관없어요.",
-            "소리가 나오는 동안엔 새 명령을 무시해요. (마무리 명령은 언제든)",
-            "음성 인식은 ${Prefs.autoOffMin}분 동안 명령이 없으면 자동으로 꺼져요.",
-            "여러 폰에서 동시에 말해도 한 번만 재생돼요.",
-            "앱을 열면 음성 인식이 켜져요. 빅스비로 \"이놈아저씨 열어줘\"도 돼요.",
-            "출력은 폰 스피커 / 블루투스 / Wi-Fi 기기 중 하나예요 (설정에서 선택).",
-            "Wi-Fi 기기 모드는 설정에서 고른 집 Wi-Fi에서만 재생해요.",
-        ).joinToString("\n") { "• $it" }, 13f, 0xFFDDDDE6.toInt()).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
-
+        val items = listOf("how" to "📌 사용법") + Scenario.tabs.map { it.id to it.label } + listOf("end" to "🚪 마무리", "test" to "🧪 테스트")
+        var cur = "how"
+        val scroll = ScrollView(c).apply { addView(box) }
+        val bar = Ui.tabBar(c, items, { cur }) { cur = it; draw(it); scroll.scrollTo(0, 0) }
+        val wrap = Ui.column(c).apply {
+            setBackgroundColor(Ui.BG); setPadding(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), 0)
+            addView(bar)
+            addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.58).toInt()))
+        }
+        draw(cur)
         AlertDialog.Builder(c).setTitle("❓ 도움말")
-            .setView(ScrollView(c).apply { setBackgroundColor(Ui.BG); setPadding(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), 0); addView(box) })
+            .setView(wrap)
             .setPositiveButton("닫기", null).show()
     }
 
@@ -413,7 +450,8 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------- 사용자 선택 / 음성 만들기 ----------------
 
-    private fun openGoogleTts() {
+    private fun openGoogleTts() { Fix.openGoogleTts(this) }
+    private fun openGoogleTtsOld() {
         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$GOOGLE_TTS"))) }
         catch (_: Exception) { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$GOOGLE_TTS"))) }
     }
@@ -423,6 +461,13 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle(if (first) "누가 쓰나요?" else "사용자 바꾸기")
             .setItems(roles.map { it.label }.toTypedArray()) { _, i ->
+                if (roles[i] == Role.CUSTOM) {
+                    askCustomCall(this) {
+                        Prefs.role = Role.CUSTOM; Prefs.roleChosen = true
+                        refresh(); ensureClips()
+                    }
+                    return@setItems
+                }
                 Prefs.role = roles[i]
                 Prefs.roleChosen = true
                 refresh()
@@ -430,6 +475,26 @@ class MainActivity : AppCompatActivity() {
             }
             .setCancelable(!first)
             .show()
+    }
+
+    companion object {
+        /** 직접 입력 호칭 묻기 */
+        fun askCustomCall(act: android.app.Activity, done: () -> Unit) {
+            val e = android.widget.EditText(act).apply {
+                setText(Prefs.customCall); hint = "예: 삼촌, 이모, 고모"
+                setSingleLine(); setPadding(Ui.dp(act, 20), Ui.dp(act, 12), Ui.dp(act, 20), Ui.dp(act, 12))
+            }
+            AlertDialog.Builder(act).setTitle("호칭 직접 입력")
+                .setMessage("대사에서 부를 호칭을 넣어 주세요.\n예: \"삼촌 말 안 들으면…\"")
+                .setView(e)
+                .setPositiveButton("저장") { _, _ ->
+                    val v = e.text.toString().trim()
+                    if (v.isEmpty()) { android.widget.Toast.makeText(act, "호칭을 넣어 주세요", android.widget.Toast.LENGTH_SHORT).show(); return@setPositiveButton }
+                    Prefs.customCall = v
+                    done()
+                }
+                .setNegativeButton("취소", null).show()
+        }
     }
 
     private fun ensureClips() {

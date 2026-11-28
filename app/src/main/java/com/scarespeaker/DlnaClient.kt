@@ -10,6 +10,7 @@ object DlnaClient {
         val friendlyName: String,
         val avTransportUrl: String?,
         val renderingUrl: String?,
+        val manufacturer: String = "",
     )
 
     private val cache = HashMap<String, Desc>()
@@ -32,7 +33,8 @@ object DlnaClient {
                 if (type.contains("AVTransport")) av = abs
                 if (type.contains("RenderingControl")) rc = abs
             }
-            Desc(unescape(name), av, rc).also { cache[location] = it }
+            val maker = Regex("<manufacturer>(.*?)</manufacturer>", RegexOption.DOT_MATCHES_ALL).find(xml)?.groupValues?.get(1)?.trim() ?: ""
+            Desc(unescape(name), av, rc, unescape(maker)).also { cache[location] = it }
         } catch (e: Exception) {
             AppLog.d("DLNA 설명 읽기 실패 $location: ${e.message}")
             null
@@ -71,6 +73,16 @@ object DlnaClient {
     }
 
     class Upnp(val code: String?, msg: String) : Exception(msg)
+
+    /** 재생 위치(초). 싱크 자동 보정용 */
+    fun positionSec(d: Desc): Int? {
+        val av = d.avTransportUrl ?: return null
+        return try {
+            val r = soap(av, AVT, "GetPositionInfo", "<InstanceID>0</InstanceID>", 1500)
+            val t = Regex("<RelTime>(\\d+):(\\d+):(\\d+)").find(r)?.groupValues ?: return null
+            t[1].toInt() * 3600 + t[2].toInt() * 60 + t[3].toInt()
+        } catch (_: Exception) { null }
+    }
 
     fun stop(d: Desc) {
         val av = d.avTransportUrl ?: return
