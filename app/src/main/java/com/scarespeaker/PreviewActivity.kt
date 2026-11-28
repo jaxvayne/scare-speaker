@@ -16,6 +16,10 @@ import java.io.File
 class PreviewActivity : AppCompatActivity() {
 
     private var player: MediaPlayer? = null
+    private lateinit var tabRow: LinearLayout
+    private lateinit var whoRow: LinearLayout
+    private var tab = "sleep"
+    private var who = Who.N1
     private lateinit var list: LinearLayout
     private lateinit var voiceLabel: TextView
 
@@ -43,6 +47,12 @@ class PreviewActivity : AppCompatActivity() {
         root.addView(Ui.bigButton(c, "✅ 이 목소리로 모든 대사 다시 만들기", Ui.RED, 56) { regenerate() })
 
         root.addView(Ui.section(c, "대사 미리듣기 (사용자: ${Prefs.role.label})"))
+        tabRow = Ui.column(c)
+        whoRow = Ui.row(c)
+        root.addView(tabRow)
+        root.addView(Ui.text(c, "누구?", 13f))
+        root.addView(whoRow)
+        root.addView(Ui.spacer(c, 8))
         list = Ui.column(c)
         root.addView(list)
         buildList()
@@ -59,24 +69,48 @@ class PreviewActivity : AppCompatActivity() {
         voiceLabel.text = "엔진: ${Prefs.ttsEngine.ifEmpty { "기본" }}\n음성: ${if (Prefs.ttsVoice.isEmpty()) "기본" else voiceName(Prefs.ttsVoice)}"
     }
 
+    /** 메인 화면처럼 탭 + 누구? 를 골라 그 대사만 보여줌 */
     private fun buildList() {
-        list.removeAllViews()
         val role = Prefs.role
-        val cats = Scenario.tabs.map { it.id } + "end"
-        for (cat in cats) {
-            list.addView(Ui.text(this, Scenario.categoryLabel(cat), 15f, 0xFFE8665C.toInt()).apply {
-                setPadding(0, Ui.dp(this@PreviewActivity, 14), 0, Ui.dp(this@PreviewActivity, 4))
-            })
-            for (cmd in Scenario.commands.filter { it.category == cat }) {
-                for ((a, t) in Scenario.variants(cmd)) {
-                    val key = Scenario.clipKey(cmd, role, a, t)
-                    addRow(Scenario.title(cmd, a, t), Scenario.displayText(cmd, role, a, t), key)
+        val tabs = Scenario.tabs.map { it.id to it.label } + listOf("end" to "🚪 마무리", "test" to "🧪 테스트")
+        tabRow.removeAllViews()
+        for (chunk in tabs.chunked(3)) {
+            val r = Ui.row(this)
+            for ((id, label) in chunk) {
+                r.addView(Ui.smallButton(this, label, if (id == tab) Ui.RED else 0xFF3A3A46.toInt()) { tab = id; buildList() },
+                    LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f).apply {
+                        rightMargin = Ui.dp(this@PreviewActivity, 6); bottomMargin = Ui.dp(this@PreviewActivity, 6)
+                    })
+            }
+            repeat(3 - chunk.size) { r.addView(android.view.View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+            tabRow.addView(r)
+        }
+        whoRow.removeAllViews()
+        for (w in listOf(Who.N1, Who.N2, Who.BOTH, Who.NONE)) {
+            whoRow.addView(Ui.smallButton(this, if (w == Who.NONE) "이름 없이" else Scenario.whoLabel(w),
+                if (w == who) Ui.RED else 0xFF3A3A46.toInt()) { who = w; buildList() },
+                LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f).apply { rightMargin = Ui.dp(this@PreviewActivity, 6) })
+        }
+
+        list.removeAllViews()
+        if (tab == "test") {
+            addRow("마이크 테스트", "숫자 세기", "test_count")
+            addRow("마이크 테스트", "잔잔한 음악", "test_music")
+            return
+        }
+        for (cmd in Scenario.commands.filter { it.category == tab }) {
+            val vs = Scenario.variants(cmd).filter { (a, _) ->
+                when (cmd.names) {
+                    "single" -> a == who
+                    "pair" -> who == Who.BOTH || a == who
+                    else -> true
                 }
             }
+            for ((a, t) in vs) {
+                addRow(Scenario.title(cmd, a, t), Scenario.displayText(cmd, role, a, t), Scenario.clipKey(cmd, role, a, t))
+            }
         }
-        list.addView(Ui.text(this, "🧪 테스트", 15f, 0xFFE8665C.toInt()).apply { setPadding(0, Ui.dp(this@PreviewActivity, 14), 0, 0) })
-        addRow("마이크 테스트", "숫자 세기", "test_count")
-        addRow("마이크 테스트", "잔잔한 음악", "test_music")
+        if (list.childCount == 0) list.addView(Ui.text(this, "이 탭에는 해당 대사가 없어요", 13f))
     }
 
     private fun addRow(title: String, line: String, key: String) {

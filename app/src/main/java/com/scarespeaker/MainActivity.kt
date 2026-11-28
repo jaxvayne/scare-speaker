@@ -81,6 +81,7 @@ class MainActivity : AppCompatActivity() {
         }
         checkUpdate(false)
         showWhatsNew()
+        Thread { HomeNet.rememberIfHome(applicationContext) }.start()
     }
 
     private fun currentCode(): Int = try {
@@ -293,7 +294,11 @@ class MainActivity : AppCompatActivity() {
         updatingSwitches = false
         testPanel.visibility = if (Prefs.testMode) View.VISIBLE else View.GONE
         testBtn.text = "▶ 테스트 재생 (${Prefs.testSound.label})"
-        val out = if (Prefs.outputBt) "블루투스 스피커" else "Wi-Fi · ${Prefs.target.label}"
+        val out = when (Prefs.output) {
+            Output.PHONE -> "폰 스피커"
+            Output.BT -> "블루투스 스피커"
+            Output.WIFI -> "Wi-Fi · ${Prefs.target.label}"
+        }
         val lines = mutableListOf("사용자: ${Prefs.role.label}  ·  출력: $out")
         if (ScareService.listening) lines += "● 듣는 중" + (if (Prefs.testMode) " (테스트 모드)" else "") + " · ${Prefs.autoOffMin}분 동안 명령 없으면 꺼짐"
         if (ScareService.currentTitle.isNotEmpty()) { lines += "▶ ${ScareService.currentTitle}"; requested = "" }
@@ -381,7 +386,8 @@ class MainActivity : AppCompatActivity() {
             "음성 인식은 ${Prefs.autoOffMin}분 동안 명령이 없으면 자동으로 꺼져요.",
             "여러 폰에서 동시에 말해도 한 번만 재생돼요.",
             "앱을 열면 음성 인식이 켜져요. 빅스비로 \"이놈아저씨 열어줘\"도 돼요.",
-            "집 Wi-Fi가 아니면 재생하지 않아요.",
+            "출력은 폰 스피커 / 블루투스 / Wi-Fi 기기 중 하나예요 (설정에서 선택).",
+            "Wi-Fi 기기 모드는 설정에서 고른 집 Wi-Fi에서만 재생해요.",
         ).joinToString("\n") { "• $it" }, 13f, 0xFFDDDDE6.toInt()).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
 
         AlertDialog.Builder(c).setTitle("❓ 도움말")

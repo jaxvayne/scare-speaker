@@ -72,6 +72,8 @@ object AppLog {
 /** label: 앱에 보이는 이름, call: 대사 속 호칭 */
 enum class Role(val label: String, val call: String) { DAD("아빠", "아빠"), MOM("엄마", "엄마"), GRANDMA("할머니", "할머니"), OTHER("다른 사람", "어른") }
 enum class Target(val label: String) { SPEAKER("LG 스피커"), STANBYME("스탠바이미"), BOTH("둘 다") }
+/** 출력 방식: 폰 스피커 / 블루투스 스피커 / Wi-Fi 기기 (하나만 사용) */
+enum class Output(val label: String) { PHONE("폰 스피커"), BT("블루투스 스피커"), WIFI("Wi-Fi 기기") }
 enum class DedupMode(val label: String) { ANY("어떤 소리든 막기"), SAME("같은 소리만 막기") }
 enum class TestSound(val label: String) { COUNT("숫자 세기"), MUSIC("잔잔한 음악") }
 
@@ -176,10 +178,31 @@ object Prefs {
     fun isEnabled(id: String): Boolean = id !in disabledCmds
     fun setEnabled(id: String, on: Boolean) { disabledCmds = if (on) disabledCmds - id else disabledCmds + id }
 
-    // ----- 출력 방식: Wi-Fi 기기 / 블루투스 스피커 (동시 사용 안 함) -----
-    var outputBt: Boolean
-        get() = sp.getBoolean("outputBt", Rec.b("outputBt", false))
-        set(v) = sp.edit().putBoolean("outputBt", v).apply()
+    // ----- 출력 방식 (동시 사용 안 함) -----
+    var output: Output
+        get() {
+            val v = sp.getString("outputMode", null)
+            if (v != null) return try { Output.valueOf(v) } catch (_: Exception) { Output.WIFI }
+            // 이전 버전 설정 이어받기
+            if (sp.getBoolean("outputBt", false)) return Output.BT
+            return try { Output.valueOf(Rec.s("outputMode", Output.WIFI.name)) } catch (_: Exception) { Output.WIFI }
+        }
+        set(v) = sp.edit().putString("outputMode", v.name).apply()
+    val outputBt: Boolean get() = output == Output.BT
+
+    /** 폰 스피커 재생 음량 (폰 미디어 음량 단계) */
+    var phoneVolume: Int
+        get() = sp.getInt("phoneVolume", Rec.i("phoneVolume", 6))
+        set(v) = sp.edit().putInt("phoneVolume", v.coerceAtLeast(0)).apply()
+
+    /** 집 Wi-Fi 이름들 (이 Wi-Fi에서만 Wi-Fi 기기로 재생) */
+    var homeSsids: Set<String>
+        get() = sp.getString("homeSsids", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
+        set(v) = sp.edit().putString("homeSsids", v.joinToString("\n")).apply()
+    /** 집 Wi-Fi의 네트워크 특징 (위치를 못 읽을 때 집인지 판단용) */
+    var homeFingerprints: Set<String>
+        get() = sp.getString("homeFps", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
+        set(v) = sp.edit().putString("homeFps", v.toList().takeLast(6).joinToString("\n")).apply()
     /** 블루투스 재생 음량 (폰 미디어 음량 단계) */
     var btVolume: Int
         get() = sp.getInt("btVolume", Rec.i("btVolume", 5))
@@ -261,7 +284,7 @@ object Prefs {
         "dlnaName", "dlnaLocation", "tvCastHost", "tvCastPort", "dlnaVolume", "dlnaDelayMs",
         "restoreVolume", "effects", "dedupMode", "testSound", "muteBeep", "style", "ttsEngine", "ttsVoice",
         "autoListenOnOpen", "scheduleOn", "scheduleMinute", "scheduleDays", "autoPrepare",
-        "disabledCmds", "outputBt", "btVolume",
+        "disabledCmds", "outputMode", "outputBt", "btVolume", "phoneVolume", "homeSsids", "homeFps",
     )
 
     fun exportJson(): org.json.JSONObject = org.json.JSONObject()
@@ -276,7 +299,9 @@ object Prefs {
         .put("ttsEngine", ttsEngine).put("ttsVoice", ttsVoice).put("autoListenOnOpen", autoListenOnOpen)
         .put("scheduleOn", scheduleOn).put("scheduleMinute", scheduleMinute).put("scheduleDays", scheduleDays)
         .put("autoPrepare", autoPrepare)
-        .put("disabledCmds", disabledCmds.joinToString(",")).put("outputBt", outputBt).put("btVolume", btVolume)
+        .put("disabledCmds", disabledCmds.joinToString(",")).put("outputMode", output.name).put("btVolume", btVolume)
+        .put("phoneVolume", phoneVolume).put("homeSsids", homeSsids.joinToString("\n"))
+        .put("homeFps", homeFingerprints.joinToString("\n"))
 
     private const val CODE_PREFIX = "이놈아저씨설정:"
 
@@ -323,7 +348,11 @@ object Prefs {
         if (has("scheduleDays")) scheduleDays = j.getInt("scheduleDays")
         if (has("autoPrepare")) autoPrepare = j.getBoolean("autoPrepare")
         if (has("disabledCmds")) disabledCmds = j.getString("disabledCmds").split(',').filter { it.isNotBlank() }.toSet()
-        if (has("outputBt")) outputBt = j.getBoolean("outputBt")
+        if (has("outputMode")) runCatching { output = Output.valueOf(j.getString("outputMode")) }
+        else if (has("outputBt") && j.getBoolean("outputBt")) output = Output.BT
+        if (has("phoneVolume")) phoneVolume = j.getInt("phoneVolume")
+        if (has("homeSsids")) homeSsids = j.getString("homeSsids").split('\n').filter { it.isNotBlank() }.toSet()
+        if (has("homeFps")) homeFingerprints = j.getString("homeFps").split('\n').filter { it.isNotBlank() }.toSet()
         if (has("btVolume")) btVolume = j.getInt("btVolume")
     }
 

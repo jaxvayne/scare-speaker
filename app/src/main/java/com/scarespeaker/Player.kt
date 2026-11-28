@@ -41,11 +41,11 @@ object Player {
 
     fun start(ctx: Context, file: File, title: String, key: String, onFinished: () -> Unit): Boolean {
         lastError = ""
-        if (Prefs.outputBt) return startBluetooth(ctx, file, title, key, onFinished)
+        if (Prefs.output != Output.WIFI) return startLocal(ctx, file, title, key, onFinished, Prefs.output == Output.BT)
         SoundServer.ensure(Scenario.clipsDir(ctx))
         if (!atHome()) {
-            AppLog.d("집 Wi-Fi가 아니라 재생하지 않음 (폰 주소 ${SoundServer.localIp()})")
-            lastError = "집 Wi-Fi가 아니라 재생하지 않았어요"
+            AppLog.d("재생 안 함: $homeReason")
+            lastError = homeReason
             return false
         }
         val url = SoundServer.urlFor(file) ?: run {
@@ -258,15 +258,12 @@ object Player {
     @Volatile private var activeTvCast: CastClient? = null
 
     /** 폰이 기기들과 같은 집 Wi-Fi(같은 주소대)에 있는지. 저장된 기기가 없으면 true */
+    /** Wi-Fi 기기 모드: 집 Wi-Fi일 때만 true. 아니면 homeReason에 이유 */
+    @Volatile var homeReason = ""
     fun atHome(): Boolean {
-        val ip = SoundServer.localIp() ?: return false
-        val hosts = listOfNotNull(
-            Prefs.castHost.ifEmpty { null }, Prefs.tvCastHost.ifEmpty { null },
-            try { java.net.URL(Prefs.dlnaLocation).host } catch (_: Exception) { null },
-        )
-        if (hosts.isEmpty()) return true
-        val prefix = ip.substringBeforeLast('.')
-        return hosts.any { it.substringBeforeLast('.') == prefix }
+        val (ok, why) = HomeNet.check(App.instance)
+        homeReason = why
+        return ok
     }
 
     /** 이 주소가 스탠바이미인지 */
@@ -282,9 +279,11 @@ object Player {
                 AppLog.d("저장된 TV 캐스트 주소 연결 실패, 다시 찾는 중: ${e.message}")
             }
         }
+        if (Prefs.dlnaName.isEmpty()) return null
+        val tvHost = try { java.net.URL(Prefs.dlnaLocation).host } catch (_: Exception) { "" }
         val list = Discovery.findCast(ctx, 4000)
-        val pick = list.firstOrNull { it.name.contains("webOS", true) || it.name.contains("TV", true) }
-            ?: run { AppLog.d("TV 캐스트를 찾지 못함"); return null }
+        val pick = list.firstOrNull { it.name == Prefs.dlnaName || (tvHost.isNotEmpty() && it.host == tvHost) }
+            ?: run { AppLog.d("TV 음량 조절용 연결을 찾지 못함"); return null }
         Prefs.tvCastHost = pick.host; Prefs.tvCastPort = pick.port
         return try { CastClient.connect(pick.host, pick.port) } catch (e: Exception) {
             AppLog.d("TV 캐스트 연결 실패: ${e.message}"); null
@@ -313,15 +312,19 @@ object Player {
             }
             AppLog.d("저장된 스피커 주소로 연결 안 됨, 다시 찾는 중")
         }
+        if (Prefs.castName.isEmpty() || Prefs.castName.startsWith("직접 입력")) {
+            if (Prefs.castName.isEmpty()) { lastError = "설정에서 스피커를 먼저 선택해 주세요"; AppLog.d("스피커가 선택되지 않음") }
+            return null
+        }
+        // 등록한 이름의 스피커만 사용 (다른 곳의 크롬캐스트로 잘못 나가지 않게)
         val list = Discovery.findCast(ctx)
-        val pick = list.firstOrNull { Prefs.castName.isNotEmpty() && it.name == Prefs.castName }
-            ?: list.firstOrNull { it.name.contains("S95", true) || it.name.contains("Speaker", true) || it.name.contains("사운드바") }
-            ?: list.firstOrNull { !it.name.contains("webOS", true) && !it.name.contains("TV", true) && !isTvHost(it.host) }
+        val pick = list.firstOrNull { it.name == Prefs.castName }
             ?: run {
-                AppLog.d("스피커를 찾지 못함 (찾은 기기: ${list.joinToString { it.name }.ifEmpty { "없음" }})")
+                AppLog.d("등록한 스피커 '${Prefs.castName}'를 찾지 못함 (찾은 기기: ${list.joinToString { it.name }.ifEmpty { "없음" }})")
+                if (lastError.isEmpty()) lastError = "등록한 스피커 '${Prefs.castName}'를 찾지 못했어요. 전원을 확인하거나 설정에서 다시 골라 주세요"
                 return null
             }
-        Prefs.castName = pick.name; Prefs.castHost = pick.host; Prefs.castPort = pick.port
+        Prefs.castHost = pick.host; Prefs.castPort = pick.port
         return try { CastClient.connect(pick.host, pick.port) } catch (e: Exception) {
             AppLog.d("스피커 연결 실패: ${e.message}"); null
         }
@@ -331,12 +334,18 @@ object Player {
         if (Prefs.dlnaLocation.isNotEmpty()) {
             DlnaClient.describe(Prefs.dlnaLocation)?.let { return it }
         }
+        if (Prefs.dlnaName.isEmpty()) {
+            lastError = "설정에서 스탠바이미(TV)를 먼저 선택해 주세요"; AppLog.d("TV가 선택되지 않음"); return null
+        }
+        // 등록한 이름의 TV만 사용
         val list = Discovery.findDlna(ctx)
-        val pick = list.firstOrNull { Prefs.dlnaName.isNotEmpty() && it.name == Prefs.dlnaName }
-            ?: list.firstOrNull { it.name.contains("webOS", true) || it.name.contains("LG", true) }
-            ?: list.firstOrNull()
-            ?: run { AppLog.d("스탠바이미를 찾지 못함 (TV가 켜져 있는지 확인)"); return null }
-        Prefs.dlnaName = pick.name; Prefs.dlnaLocation = pick.location
+        val pick = list.firstOrNull { it.name == Prefs.dlnaName }
+            ?: run {
+                AppLog.d("등록한 TV '${Prefs.dlnaName}'를 찾지 못함 (TV가 켜져 있는지 확인)")
+                if (lastError.isEmpty()) lastError = "등록한 TV '${Prefs.dlnaName}'를 찾지 못했어요. TV가 켜져 있는지 확인해 주세요"
+                return null
+            }
+        Prefs.dlnaLocation = pick.location
         return DlnaClient.describe(pick.location)
     }
 
@@ -368,7 +377,7 @@ object Player {
 
     /** 스피커/스탠바이미를 재생할 수 있게 준비. 사용 중인 기기는 건드리지 않음 */
     fun prepareDevices(ctx: Context) {
-        if (Prefs.outputBt || !atHome()) { checkDevices(ctx); return }
+        if (Prefs.output != Output.WIFI || !atHome()) { checkDevices(ctx); return }
         if (useCast()) {
             try {
                 connectCast(ctx)?.let { c ->
@@ -389,16 +398,20 @@ object Player {
     /** 지금 시점의 두 기기 상태 확인 (깨우지는 않음) */
     fun checkDevices(ctx: Context) {
         val lines = mutableListOf<String>()
-        if (Prefs.outputBt) {
-            val t = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.KOREA).format(java.util.Date())
+        val tm = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.KOREA).format(java.util.Date())
+        if (Prefs.output == Output.BT) {
             val n = Bt.connectedSpeaker(ctx)
-            deviceStatus = (if (n != null) "블루투스: $n 연결됨 ✓" else "블루투스: 연결 안 됨 (설정에서 연결)") + "\n($t 기준 · 출력: 블루투스)"
+            deviceStatus = (if (n != null) "블루투스: $n 연결됨 ✓" else "블루투스: 연결 안 됨 (설정에서 연결)") + "\n($tm 기준 · 출력: 블루투스)"
             AppLog.d("기기 상태: " + deviceStatus.replace("\n", " / "))
             return
         }
+        if (Prefs.output == Output.PHONE) {
+            deviceStatus = "폰 스피커로 재생해요\n($tm 기준 · 출력: 폰 스피커)"
+            return
+        }
         if (!atHome()) {
-            deviceStatus = "🏠 집 Wi-Fi가 아니에요 (폰 주소 ${SoundServer.localIp() ?: "없음"})"
-            AppLog.d("기기 상태: 집 Wi-Fi 아님")
+            deviceStatus = "🏠 $homeReason"
+            AppLog.d("기기 상태: $homeReason")
             return
         }
         // 스피커
@@ -453,9 +466,13 @@ object Player {
     @Volatile private var btPlayer: android.media.MediaPlayer? = null
     @Volatile private var btSavedVol: Int? = null
 
-    private fun startBluetooth(ctx: Context, file: File, title: String, key: String, onFinished: () -> Unit): Boolean {
-        val name = Bt.connectedSpeaker(ctx)
-        if (name == null) {
+    /** 폰 스피커 또는 블루투스 스피커로 재생 */
+    private fun startLocal(ctx: Context, file: File, title: String, key: String, onFinished: () -> Unit, bt: Boolean): Boolean {
+        val am = ctx.getSystemService(android.media.AudioManager::class.java)
+        val outs = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+        val dev = if (bt) outs.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+        else outs.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        if (bt && dev == null) {
             // 안전장치: 폰 스피커로 소리가 나가지 않게 재생하지 않음
             lastError = "블루투스 스피커가 연결되어 있지 않습니다"
             AppLog.d("블루투스 스피커가 연결되어 있지 않아 재생하지 않음")
@@ -464,11 +481,11 @@ object Player {
         val gen = generation.incrementAndGet()
         btPlayer?.let { try { it.stop(); it.release() } catch (_: Exception) {} }
         btPlayer = null
-        val am = ctx.getSystemService(android.media.AudioManager::class.java)
         try { am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {}
         if (btSavedVol == null) btSavedVol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
         val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
-        try { am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Prefs.btVolume.coerceIn(0, max), 0) } catch (_: Exception) {}
+        val vol = (if (bt) Prefs.btVolume else Prefs.phoneVolume).coerceIn(0, max)
+        try { am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, vol, 0) } catch (_: Exception) {}
         val mp = android.media.MediaPlayer()
         return try {
             mp.setAudioAttributes(android.media.AudioAttributes.Builder()
@@ -476,6 +493,8 @@ object Player {
                 .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
             mp.setDataSource(file.absolutePath)
             mp.prepare()
+            // 블루투스 모드는 블루투스로, 폰 스피커 모드는 폰 스피커로만
+            if (dev != null && android.os.Build.VERSION.SDK_INT >= 28) mp.setPreferredDevice(dev)
             mp.setOnCompletionListener {
                 exec.execute {
                     Thread.sleep(300)
@@ -486,12 +505,13 @@ object Player {
             mp.start()
             playing = true
             playingTitle = title
-            AppLog.d("블루투스 재생: $title → $name (음량 ${Prefs.btVolume}/$max)")
+            val where = if (bt) (dev?.productName?.toString() ?: "블루투스") else "폰 스피커"
+            AppLog.d("재생: $title → $where (음량 $vol/$max)")
             Dedup.announcePlay(key, (Wav.durationSec(file) * 1000).toLong() + 500, null, null)
             true
         } catch (e: Exception) {
-            AppLog.d("블루투스 재생 실패: ${e.message}")
-            lastError = "블루투스 재생에 실패했어요"
+            AppLog.d("재생 실패: ${e.message}")
+            lastError = "재생에 실패했어요"
             try { mp.release() } catch (_: Exception) {}
             btPlayer = null
             false
@@ -516,7 +536,8 @@ object Player {
     fun applyLiveBtVolume() {
         if (btPlayer == null) return
         val am = App.instance.getSystemService(android.media.AudioManager::class.java)
-        try { am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Prefs.btVolume, 0) } catch (_: Exception) {}
+        val v = if (Prefs.output == Output.BT) Prefs.btVolume else Prefs.phoneVolume
+        try { am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, v, 0) } catch (_: Exception) {}
     }
 
     fun btMaxVolume(): Int = App.instance.getSystemService(android.media.AudioManager::class.java)

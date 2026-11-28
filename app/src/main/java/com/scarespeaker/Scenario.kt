@@ -75,7 +75,7 @@ object Scenario {
 
     val commands: List<Command> get() = load().first
     val tabs: List<Category> get() = load().second
-    val version: Int get() = 5
+    val version: Int get() = 6
 
     fun byId(id: String): Command? = commands.firstOrNull { it.id == id }
     fun categoryLabel(id: String): String = when (id) {
@@ -135,6 +135,7 @@ object Scenario {
             .replace("{name}", name)
             .replace("{actor}", name)
             .replace("{target_obj}", obj(tw, tgt))
+            .replace("{target_dat}", tgt + "한테")
             .replace("{target}", tgt)
     }
 

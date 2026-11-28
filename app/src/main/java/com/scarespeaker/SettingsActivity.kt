@@ -19,6 +19,13 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var wifiCard: LinearLayout
     private lateinit var btCard: LinearLayout
     private lateinit var btStatus: TextView
+    private lateinit var phoneCard: LinearLayout
+    private lateinit var phoneStatus: TextView
+    private lateinit var wifiStatus: TextView
+    private lateinit var homeLabel: TextView
+    private val askLoc = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        if (r[android.Manifest.permission.ACCESS_FINE_LOCATION] == true) pickHomeWifi() else toast("위치 권한이 있어야 Wi-Fi 이름을 확인할 수 있어요")
+    }
     private val askBt = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) pickBt() else toast("블루투스 권한이 필요해요")
     }
@@ -59,17 +66,38 @@ class SettingsActivity : AppCompatActivity() {
         })
 
         // 재생 기기
-        root.addView(Ui.section(c, "출력 방식 (둘 중 하나만 사용)"))
+        root.addView(Ui.section(c, "출력 방식 (하나만 사용)"))
+        phoneCard = Ui.card(c)
         wifiCard = Ui.card(c)
         btCard = Ui.card(c)
-        wifiCard.setOnClickListener { setOutput(false) }
-        btCard.setOnClickListener { setOutput(true) }
+        phoneCard.setOnClickListener { setOutput(Output.PHONE) }
+        wifiCard.setOnClickListener { setOutput(Output.WIFI) }
+        btCard.setOnClickListener { setOutput(Output.BT) }
+
+        // ① 폰 스피커
+        val pTitle = Ui.row(c)
+        pTitle.addView(android.widget.ImageView(c).apply { setImageResource(R.drawable.ic_phone) }, LinearLayout.LayoutParams(Ui.dp(c, 28), Ui.dp(c, 28)))
+        pTitle.addView(Ui.text(c, "  폰 스피커", 16f, Ui.TEXT))
+        phoneCard.addView(pTitle)
+        phoneStatus = Ui.text(c, "", 13f)
+        phoneCard.addView(phoneStatus)
+        phoneCard.addView(Ui.stepper(c, "폰 음량", { "${Prefs.phoneVolume} / ${Player.btMaxVolume()}" },
+            { Prefs.phoneVolume = Prefs.phoneVolume - 1 }, { Prefs.phoneVolume = (Prefs.phoneVolume + 1).coerceAtMost(Player.btMaxVolume()) }))
+        root.addView(phoneCard)
+        root.addView(Ui.spacer(c, 10))
         val wTitle = Ui.row(c)
         wTitle.addView(android.widget.ImageView(c).apply { setImageResource(R.drawable.ic_wifi) }, LinearLayout.LayoutParams(Ui.dp(c, 28), Ui.dp(c, 28)))
         wTitle.addView(Ui.text(c, "  Wi-Fi 기기", 16f, Ui.TEXT))
         wifiCard.addView(wTitle)
-        wifiCard.addView(Ui.text(c, "같은 Wi-Fi에서만 사용 가능", 12f))
-        wifiCard.addView(Ui.radio(c, Target.values().toList(), { it.label }, Prefs.target) { Prefs.target = it; setOutput(false) })
+        wifiStatus = Ui.text(c, "", 13f)
+        wifiCard.addView(wifiStatus)
+        wifiCard.addView(Ui.text(c, "집 Wi-Fi에서만 재생해요 (회사·공공장소 Wi-Fi에서 실수로 나가지 않게)", 12f))
+        homeLabel = Ui.text(c, "", 14f, Ui.TEXT)
+        val homeRow = Ui.row(c).apply { setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 4)) }
+        homeRow.addView(homeLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        homeRow.addView(Ui.smallButton(c, "집 Wi-Fi 선택") { pickHomeWifi() })
+        wifiCard.addView(homeRow)
+        wifiCard.addView(Ui.radio(c, Target.values().toList(), { it.label }, Prefs.target) { Prefs.target = it; setOutput(Output.WIFI) })
 
         castLabel = Ui.text(c, "", 14f, Ui.TEXT)
         dlnaLabel = Ui.text(c, "", 14f, Ui.TEXT)
@@ -84,9 +112,8 @@ class SettingsActivity : AppCompatActivity() {
         wifiCard.addView(Ui.spacer(c, 6))
         wifiCard.addView(dlnaRow)
         updateDeviceLabels()
-        root.addView(wifiCard)
-        root.addView(Ui.spacer(c, 10))
 
+        // ② 블루투스
         val bTitle = Ui.row(c)
         bTitle.addView(android.widget.ImageView(c).apply { setImageResource(R.drawable.ic_bluetooth) }, LinearLayout.LayoutParams(Ui.dp(c, 28), Ui.dp(c, 28)))
         bTitle.addView(Ui.text(c, "  블루투스 스피커", 16f, Ui.TEXT))
@@ -101,6 +128,9 @@ class SettingsActivity : AppCompatActivity() {
             { Prefs.btVolume = Prefs.btVolume - 1 }, { Prefs.btVolume = (Prefs.btVolume + 1).coerceAtMost(Player.btMaxVolume()) }))
         btCard.addView(Ui.text(c, "연결이 안 되어 있으면 폰 스피커로 새지 않게 재생하지 않아요.", 12f))
         root.addView(btCard)
+        root.addView(Ui.spacer(c, 10))
+        // ③ Wi-Fi 기기
+        root.addView(wifiCard)
         drawOutput()
 
         // 음량
@@ -353,24 +383,63 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        HomeNet.rememberIfHome(this)
         if (::btStatus.isInitialized) drawOutput()
     }
 
     // ---------------- 출력 방식 ----------------
 
-    private fun setOutput(bt: Boolean) {
-        Prefs.outputBt = bt
+    private fun setOutput(o: Output) {
+        Prefs.output = o
         drawOutput()
     }
 
     private fun drawOutput() {
-        val bt = Prefs.outputBt
-        wifiCard.background = Ui.rounded(if (!bt) 0xFF23324A.toInt() else Ui.CARD, 16, this)
-        btCard.background = Ui.rounded(if (bt) 0xFF23324A.toInt() else Ui.CARD, 16, this)
-        wifiCard.alpha = if (bt) 0.5f else 1f
-        btCard.alpha = if (bt) 1f else 0.5f
+        val o = Prefs.output
+        fun paint(card: LinearLayout, on: Boolean) {
+            card.background = Ui.rounded(if (on) 0xFF23324A.toInt() else Ui.CARD, 16, this)
+            card.alpha = if (on) 1f else 0.5f
+        }
+        paint(phoneCard, o == Output.PHONE); paint(btCard, o == Output.BT); paint(wifiCard, o == Output.WIFI)
+        fun tag(on: Boolean) = if (on) "✓ 사용 중" else "눌러서 사용"
+        phoneStatus.text = tag(o == Output.PHONE) + " · 이 폰에서 소리가 나요"
         val n = Bt.connectedSpeaker(this)
-        btStatus.text = (if (bt) "✓ 사용 중 · " else "눌러서 사용 · ") + (if (n != null) "$n 연결됨" else "연결 안 됨")
+        btStatus.text = tag(o == Output.BT) + " · " + (if (n != null) "$n 연결됨" else "연결 안 됨")
+        wifiStatus.text = tag(o == Output.WIFI) + " · 같은 Wi-Fi의 LG 스피커/스탠바이미"
+        val homes = Prefs.homeSsids
+        homeLabel.text = "집 Wi-Fi: " + (if (homes.isEmpty()) "선택 안 됨" else homes.joinToString(", "))
+    }
+
+    /** 주변 Wi-Fi 중 집 Wi-Fi 고르기 (여러 개 가능: 2.4G/5G 등) */
+    private fun pickHomeWifi() {
+        if (!HomeNet.hasLocationPermission(this)) {
+            AlertDialog.Builder(this).setTitle("위치 권한이 필요해요")
+                .setMessage("안드로이드는 Wi-Fi 이름을 위치 정보로 취급해요. 집 Wi-Fi인지 확인하는 데만 쓰고, 위치는 사용하지 않아요.")
+                .setPositiveButton("허용하기") { _, _ ->
+                    askLoc.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
+                }.setNegativeButton("취소", null).show()
+            return
+        }
+        if (!HomeNet.isLocationOn(this)) {
+            AlertDialog.Builder(this).setTitle("위치를 켜 주세요")
+                .setMessage("폰의 위치가 꺼져 있으면 Wi-Fi 이름을 확인할 수 없어요.")
+                .setPositiveButton("위치 설정 열기") { _, _ -> startActivity(android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                .setNegativeButton("취소", null).show()
+            return
+        }
+        val cur = HomeNet.currentSsid(this)
+        val list = (HomeNet.nearbySsids(this) + Prefs.homeSsids).distinct()
+        if (list.isEmpty()) { toast("주변 Wi-Fi를 찾지 못했어요. 잠시 뒤 다시 눌러 주세요"); return }
+        val checked = BooleanArray(list.size) { list[it] in Prefs.homeSsids }
+        AlertDialog.Builder(this).setTitle("집 Wi-Fi를 골라 주세요")
+            .setMultiChoiceItems(list.map { if (it == cur) "$it  (지금 연결됨)" else it }.toTypedArray(), checked) { _, i, b -> checked[i] = b }
+            .setPositiveButton("저장") { _, _ ->
+                Prefs.homeSsids = list.filterIndexed { i, _ -> checked[i] }.toSet()
+                HomeNet.rememberIfHome(this)
+                drawOutput()
+                toast(if (Prefs.homeSsids.isEmpty()) "집 Wi-Fi를 고르지 않았어요" else "집 Wi-Fi를 저장했어요")
+            }
+            .setNegativeButton("취소", null).show()
     }
 
     private fun pickBt() {
@@ -387,12 +456,12 @@ class SettingsActivity : AppCompatActivity() {
                 Bt.connect(this, d) { ok ->
                     runOnUiThread {
                         if (ok) {
-                            setOutput(true)
+                            setOutput(Output.BT)
                             btStatus.postDelayed({ drawOutput() }, 3000)
                         } else {
                             AlertDialog.Builder(this).setTitle("폰 설정에서 연결해 주세요")
                                 .setMessage("이 폰은 앱에서 바로 연결하는 걸 막아 두었어요. 블루투스 설정에서 '${Bt.nameOf(d)}'를 눌러 연결한 뒤 돌아와 주세요.")
-                                .setPositiveButton("블루투스 설정 열기") { _, _ -> setOutput(true); Bt.openSettings(this) }
+                                .setPositiveButton("블루투스 설정 열기") { _, _ -> setOutput(Output.BT); Bt.openSettings(this) }
                                 .setNegativeButton("취소", null).show()
                         }
                     }

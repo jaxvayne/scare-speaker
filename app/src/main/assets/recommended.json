@@ -1,17 +1,11 @@
 {
-  "note": "추천 설정 (2026-11-11 아빠 폰 설정 기준). 손대지 않은 설정은 이 값이 기본값이 됨",
+  "note": "추천 설정. 집마다 다른 IP 주소는 넣지 않음 (기기 이름만). 가족끼리는 설정 코드로 IP까지 공유",
   "name1": "연우",
   "name2": "건우",
   "target": "BOTH",
   "castName": "거실",
-  "castHost": "192.168.1.8",
-  "castPort": 8009,
   "castVolume": 0.13,
-  "castStep": 0.04,
   "dlnaName": "LG webOS TV A416",
-  "dlnaLocation": "http://192.168.1.11:1378/",
-  "tvCastHost": "192.168.1.11",
-  "tvCastPort": 8009,
   "dlnaVolume": 13,
   "dlnaDelayMs": -1000,
   "restoreVolume": true,
@@ -26,5 +20,6 @@
   "scheduleOn": false,
   "scheduleMinute": 1290,
   "scheduleDays": 127,
-  "autoPrepare": true
+  "autoPrepare": true,
+  "outputMode": "WIFI"
 }
